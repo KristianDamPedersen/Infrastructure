@@ -213,12 +213,12 @@ Workspace settings: `restrictApplyToConfiguredBranch` on, so PR events can only 
 
 Both laptops connect over Wi-Fi only, so the VMs can't join the home LAN directly: a Wi-Fi client can't pass on frames from other MAC addresses. Each host routes for its own VMs instead. They sit on a private Incus network behind it, the router forwards ports 80 and 443 to the host's Wi-Fi address, and nftables on the host hands them to one Cilium LoadBalancer IP where Envoy Gateway terminates TLS. Admin traffic only ever goes over Tailscale.
 
-**Addressing (placeholders; adjust to the real router)**
+**Addressing** (home LAN values are real; the lab network values are still the plan)
 
 | Network or host | Address | Notes |
 | --- | --- | --- |
-| Home LAN | 192.168.1.0/24 | Router and personal devices |
-| node-1 Wi-Fi | 192.168.1.50 | DHCP reservation in the router; target of the port forward |
+| Home LAN | 192.168.111.0/24 | Waoo Smart WiFi 4960XR at 192.168.111.1; its DHCP pool is .2 to .254 |
+| node-1 Wi-Fi | 192.168.111.50 | DHCP reservation in the router for MAC 70:66:55:86:35:41 (the hardware address, not randomized); target of the port forward |
 | Lab network `labbr0` | 10.30.0.0/24 | Incus-managed bridge on node-1; the host is 10.30.0.1 and NATs outbound traffic |
 | talos-cp-1 | 10.30.0.10 | Fixed DHCP lease from Incus (`ipv4.address` on the NIC, set by OpenTofu) |
 | talos-w-1 | 10.30.0.11 | Fixed lease, set the same way; the only node that announces LoadBalancer IPs |
@@ -231,7 +231,7 @@ The Incus bridge exists only inside the host, so Cilium's L2 announcements work 
 
 - Port forward: TCP 80 and 443 arriving on the Wi-Fi interface are DNATed to 10.30.0.200. Don't SNAT this traffic. The VMs route through the host, so replies come back the same way and CrowdSec sees real client IPs.
 - Outbound: lab traffic to the internet is masqueraded by Incus (`ipv4.nat`). Make sure that masquerade doesn't also catch the forwarded traffic.
-- Isolation: drop new connections from `labbr0` to 192.168.1.0/24. From the home LAN, only the forwarded 80 and 443 reach the lab.
+- Isolation: drop new connections from `labbr0` to 192.168.111.0/24. From the home LAN, only the forwarded 80 and 443 reach the lab.
 - Incus writes its own nftables rules for `labbr0`. Keep the NixOS rules in a separate table so the two don't collide (*verify*).
 
 **Wi-Fi on the hosts**
@@ -244,13 +244,13 @@ The Incus bridge exists only inside the host, so Cilium's L2 announcements work 
 **Request path for `photos.example.com`**
 
 1. DNS: the wildcard record resolves to the home IP.
-2. The router forwards 443 to node-1 at 192.168.1.50.
+2. The router forwards 443 to node-1 at 192.168.111.50.
 3. nftables on node-1 DNATs it to 10.30.0.200 on `labbr0`, where Cilium answers from talos-w-1.
 4. Envoy Gateway terminates TLS with a cert-manager Let's Encrypt certificate. Use a DNS-01 wildcard if the DNS provider is supported; otherwise HTTP-01 per host over port 80.
 5. The CrowdSec bouncer checks the client IP against local decisions and the community blocklist.
 6. The HTTPRoute sends the request to the `immich-server` Service.
 
-At home, `photos.example.com` resolves to the public IP. That only works if the router supports NAT loopback. If it doesn't, add a local DNS override pointing the domain at 192.168.1.50 so phones on home Wi-Fi still reach Immich.
+At home, `photos.example.com` resolves to the public IP. That only works if the router supports NAT loopback. If it doesn't, add a local DNS override pointing the domain at 192.168.111.50 so phones on home Wi-Fi still reach Immich.
 
 **Gateway and CrowdSec settings**
 
