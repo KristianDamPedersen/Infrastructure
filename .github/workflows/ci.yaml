@@ -1,0 +1,28 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: SOPS files are encrypted
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            if ! yq -e '.sops.mac' "$f" >/dev/null 2>&1; then
+              echo "::error file=$f::not encrypted with SOPS"
+              fail=1
+            fi
+          done < <(git ls-files '*.sops.yaml')
+          exit $fail
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
