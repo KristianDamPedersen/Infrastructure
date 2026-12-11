@@ -20,7 +20,7 @@ jobs:
               echo "::error file=$f::not encrypted with SOPS"
               fail=1
             fi
-          done < <(git ls-files '*.sops.yaml')
+          done < <(git ls-files '*.sops.yaml' ':!:.sops.yaml')
           exit $fail
 
       - uses: gitleaks/gitleaks-action@v2
