@@ -24,6 +24,11 @@ Unless the owner explicitly says otherwise for a specific task ("you write this"
 Prefer explaining the *why* behind each step, and point to upstream docs so the
 owner can learn the tool rather than just copy commands.
 
+## Commits and pull requests
+
+Never add agent attribution: no `Co-Authored-By` trailers, no "Generated with"
+lines, in commit messages or PR descriptions.
+
 ## The project
 
 The plan lives in `docs/homelab-handover-spec.md`. Treat it as the source of
