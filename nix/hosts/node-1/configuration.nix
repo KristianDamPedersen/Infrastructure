@@ -9,6 +9,7 @@
       self.nixosModules.tailscale
       self.nixosModules.incus
       self.nixosModules.alerts
+      self.nixosModules.wifi-watchdog
     ];
 
     sops.defaultSopsFile = ../../secrets/node-1.sops.yaml;
