@@ -29,5 +29,7 @@
       "nix-command"
       "flakes"
     ];
+    
+    users.motd = "node-1, deployed by comin";
   };
 }
