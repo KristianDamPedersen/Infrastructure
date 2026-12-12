@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 12, 2026
 
-**Status (Dec 12, 2026):** phase 1 mostly done (offline copy of the age key, UpCloud billing settings and ntfy are still open). Phase 2 done. Phase 3 in progress: node-1 is installed, decrypts its secrets with sops-nix, joins the Wi-Fi on its own, and deploys `main` through comin. Tailscale, Incus with `labbr0`, nftables, the Wi-Fi watchdog and alerts are next. Section 13 holds every *verify* outcome so far.
+**Status (Dec 12, 2026):** phase 1 mostly done (offline copy of the age key and UpCloud billing settings are still open). Phases 2 and 3 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog. Next is spike 1. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -32,7 +32,7 @@ Each row is settled unless section 13 reopens it. Implementation should follow t
 | Dev environment | devenv (`devenv.nix`) provides the workstation tools; `flake.nix` holds only `nixosConfigurations` | The owner's familiar stack | A flake devShell |
 | Disk encryption | None on node-1 | Unattended reboots (comin kernel updates, power cuts, the Wi-Fi-loss drill) must not wait at a passphrase prompt. Secrets are SOPS-encrypted and backups are encrypted | LUKS with a boot prompt (the laptop's previous setup); ZFS native encryption with remote unlock; TPM unlock |
 | Install method | `nixos-anywhere` with a custom kexec installer that joins the Wi-Fi, built locally and never committed (section 10, phase 3) | The laptop has no cable to the router and no USB stick is needed | A temporary network cable; the USB installer |
-| Hypervisor | Incus, set up as a one-member cluster now | Has a NixOS module and an OpenTofu provider; nodes join as they arrive | libvirt (no clustering); Proxmox |
+| Hypervisor | Incus, set up as a one-member cluster now. Each member's cluster address is its tailnet IP (node-1: `100.83.136.90:8443`), and the API is only reachable over Tailscale | Has a NixOS module and an OpenTofu provider; nodes join as they arrive. The tailnet address survives a new router or subnet, and leaves room for a hybrid setup | libvirt (no clustering); Proxmox; the LAN address (tied to the home network); a MagicDNS name (adds a DNS dependency to cluster traffic, and the IP can be pinned in the Tailscale admin console instead) |
 | Host deploys | comin on every NixOS machine pulls `main` over HTTPS (the repo is public, so no deploy key); `nixos-rebuild --target-host` only for break-glass and for installing comin the first time | Pull-based like Flux; CI never gets SSH into the lab | colmena pushed from CI |
 | Provisioning | OpenTofu with three separate states: `seed`, `edge`, `cluster` | Small blast radius; a cluster change can never touch the bootstrap state | One state; Terraform |
 | Kubernetes | Talos Linux in Incus VMs: one control plane that runs no apps, and one worker | Immutable and API-driven, with an OpenTofu provider | k3s on NixOS |
@@ -50,12 +50,12 @@ Each row is settled unless section 13 reopens it. Implementation should follow t
 | Cloud spend | UpCloud prepaid credit, automatic top-up off, low-balance alert | A real ceiling on spend | Pay-as-you-go billing |
 | DNS | Cloudflare, DNS only (proxy off on every record). `tofu/edge` manages the zone plus an apex and a wildcard record pointing at the static home IP. The domain stays registered at Hostinger; only its nameservers point at Cloudflare | Official OpenTofu provider and native cert-manager DNS-01; no per-app DNS changes | Hostinger DNS (no OpenTofu provider or cert-manager webhook found); deSEC (community provider and webhook); external-dns |
 | Machine learning | Immich ML on CPU in phase 1 | Passing a laptop's discrete GPU into a VM is fragile | GTX 1050 passthrough (later, section 12) |
-| Host networking | Wi-Fi only, with iwd joining the network and systemd-networkd doing DHCP. Each host routes for its VMs on a private Incus network (labbr0) with NAT out, and nftables DNATs 80 and 443 to the Gateway | A Wi-Fi client can't bridge other MAC addresses, and no wired connection is available | Bridging the VMs onto the LAN; a lab VLAN on the router (both need Ethernet) |
+| Host networking | Wi-Fi only, with iwd joining the network and systemd-networkd doing DHCP. The interface keeps iwd's name `wlan0` (section 13). Each host routes for its VMs on a private Incus network (labbr0) with NAT out, and nftables DNATs 80 and 443 to the Gateway | A Wi-Fi client can't bridge other MAC addresses, and no wired connection is available | Bridging the VMs onto the LAN; a lab VLAN on the router (both need Ethernet) |
 | OpenTofu runs | Terrakube on the node-1 host as Nix-managed containers, with its own local Postgres. edge and cluster are Terrakube workspaces; seed stays local. No workspace needs Nix, so the standard executor works. Login through Dex with GitHub | Plan and apply history, a private module registry, and a portfolio piece. Living on the host keeps it working when the cluster is down | Terrakube inside the cluster (it would manage its own host); Atlantis; plain workstation runs |
 | Identity | Authentik in the cluster, deployed by Flux, its database in its own CloudNativePG cluster; apps sign in over OIDC, configured by Authentik blueprints in Git. The owner signs in with an Authentik account; the second user signs in with Google through an Authentik OAuth source whose enrollment is limited to an allowlist | Single sign-on for both users from the start; no Redis needed since Authentik 2025.10 | Authelia (lighter, but fewer protocols); local accounts per app; open Google enrollment (any Google account could sign up) |
 | Terrakube triggers | GitHub webhooks through Tailscale Funnel, exposing only Terrakube's webhook path on node-1. Plans post on PRs; edge applies on merge; cluster applies by hand | Infrastructure changes are reviewed in the PR with their plan; no router port and no dependency on the cluster | Scheduled polling (no plans on PRs); a GitHub Action calling Terrakube's API; a route through the cluster Gateway |
 | App delivery | Own projects are tenants: signed OCI charts from their own repos, pulled by semver range, inside a namespace, quota and network policy defined here. Third-party apps stay platform-managed under flux/apps/ | App configuration lives with the app; the platform keeps control of exposure, access and resources | App configuration copied into this repo; exact pins bumped by Renovate (more review, more noise) |
-| Alerts | ntfy.sh with a private topic and access token. Senders: Flux Alerts, a backup-status CronJob, Terrakube templates, and systemd OnFailure units plus an UpCloud balance timer on node-1 | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
+| Alerts | ntfy.sh Supporter plan ($5/month, see README) for a reserved topic only your account can use, plus access tokens. Senders: Flux Alerts, a backup-status CronJob, Terrakube templates, and on node-1 the `ntfy-send` script used by `notify@` OnFailure units, comin's build and deployment hooks, the Wi-Fi watchdog and an UpCloud balance timer | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
 | Terrakube configuration | A tofu/terrakube root, applied from your workstation, manages the organization, GitHub connection, workspaces, webhooks, templates and variables. A nightly pg\_dump backs up Terrakube's own database | Keeps the declarative goal; rebuilding Terrakube is start the containers, then apply one root | Configuring Terrakube by hand in its UI |
 
 ## 3. Hardware and phase-1 sizing
@@ -121,10 +121,11 @@ Infrastructure/
 ├── .sops.yaml               # age recipients per path
 ├── .github/workflows/ci.yaml
 ├── secrets/                 # workstation.sops.yaml (secretspec's store)
+├── README.md                # running costs
 ├── nix/
 │   ├── parts.nix            # flake-parts systems
-│   ├── features/            # common, zfs, sops, wifi, comin; later tailscale, incus-host,
-│   │                        # nftables, terrakube
+│   ├── features/            # common, zfs, sops, wifi, wifi-watchdog, comin, tailscale,
+│   │                        # incus, alerts; later terrakube
 │   ├── hosts/node-1/        # default.nix, configuration.nix, hardware.nix, disks.nix, facter.json
 │   └── secrets/             # node-1.sops.yaml
 ├── tofu/
@@ -151,6 +152,10 @@ Infrastructure/
 - No plain-text secrets anywhere in the repo. Files named `*.sops.yaml` are encrypted, and CI fails if one isn't. The SOPS config file `.sops.yaml` matches that pattern too and is excluded from the check. gitleaks scans every PR for secrets elsewhere.
 - Each OpenTofu root has its own backend key and never reads another root's state. Values pass between roots through explicit outputs written to SOPS files, or as variables.
 - comin applies `main`. A `testing-<host>` branch lets you try a host change before merging.
+- Before merging a host change, check that `nixosConfigurations.<host>.config.system.build.toplevel` evaluates to a new path. A feature that is defined but not imported builds fine in CI and changes nothing.
+- Network changes on node-1 (iwd, networkd, the firewall) run `nixos-rebuild dry-activate --target-host` first and must not restart the service that carries the connection. Arm a dead man's switch (`systemd-run --unit=deadman --on-active=15min systemctl reboot`) before testing one, and delete `testing-<host>` straight away if it cuts the connection, or comin deploys it again after the reboot.
+- A oneshot service that failed is not started again by a switch; start it by hand after deploying the fix.
+- Roll back from the systemd-boot menu. comin keeps its own profile (`system-profiles/comin`), so `nixos-rebuild --rollback` would use the stale `system` profile from the install.
 - CI runs `nix flake check`, builds every `nixosConfiguration`, runs `tofu fmt -check` and `tofu validate` on each root, and renders `flux/` with flux-local or kubeconform. Each check is added in the phase that adds the code it checks (today: secrets and Nix). CI never deploys anything. The `protect-main` ruleset requires a PR and the CI checks before merging to `main`.
 
 **Apps from other repositories (tenants)**
@@ -202,7 +207,7 @@ Every secret is encrypted with SOPS and age. Each one is created by exactly one 
 | User list (both email addresses, the Google allowlist) | You | SOPS in flux/apps/authentik/, so no email address is public | Authentik blueprints |
 | Immich OIDC client secret | You, once | SOPS, read by both the Authentik blueprint and the Immich release | Authentik, Immich |
 | GitHub webhook secret | Terrakube, when the webhook is enabled | Terrakube and GitHub's webhook settings | Terrakube's webhook endpoint behind Funnel |
-| ntfy topic name and access token | You, once | SOPS in nix/secrets/ and flux/; a Terrakube variable | Every alert sender |
+| ntfy topic name and access tokens | You, once, in the ntfy.sh account | `NTFY_TOPIC`/`NTFY_TOKEN` in secretspec; `ntfy-topic`/`ntfy-token` in `nix/secrets/node-1.sops.yaml`; later flux/ and a Terrakube variable. One token per sender, so each can be revoked alone | Every alert sender |
 
 **OpenTofu state**
 
@@ -244,18 +249,18 @@ Both laptops connect over Wi-Fi only, so the VMs can't join the home LAN directl
 
 The Incus bridge exists only inside the host, so Cilium's L2 announcements work normally there, and the Wi-Fi link never sees a VM's MAC address. Incus's DHCP gives each VM its fixed address from first boot, which also covers Talos maintenance mode.
 
-**nftables on node-1 (declared in `nix/hosts/node-1`)**
+**nftables on node-1.** The NixOS firewall runs on nftables (`networking.nftables.enable`, which the Incus module requires). It opens 22 and Tailscale's 41641 everywhere, the Incus API (8443) only on `tailscale0`, and only DHCP and DNS (UDP 53 and 67, TCP 53) on `labbr0`, so lab VMs can't reach the host's SSH. The rules below are added with spike 1:
 
 - Port forward: TCP 80 and 443 arriving on the Wi-Fi interface are DNATed to 10.30.0.200. Don't SNAT this traffic. The VMs route through the host, so replies come back the same way and CrowdSec sees real client IPs.
 - Outbound: lab traffic to the internet is masqueraded by Incus (`ipv4.nat`). Make sure that masquerade doesn't also catch the forwarded traffic.
 - Isolation: drop new connections from `labbr0` to 192.168.111.0/24. From the home LAN, only the forwarded 80 and 443 reach the lab.
-- Incus writes its own nftables rules for `labbr0`. Keep the NixOS rules in a separate table so the two don't collide (*verify*).
+- Incus writes its own nftables rules for `labbr0`. Keep the NixOS rules in a separate table so the two don't collide (*verify* in spike 1). Tailscale still uses the iptables-nft interface, so its `ts-input` and `ts-forward` chains show up in the `ip filter` table.
 
 **Wi-Fi on the hosts**
 
 - iwd joins the network and systemd-networkd does DHCP (`networking.useNetworkd = true`). The passphrase comes from sops-nix through a template at `/var/lib/iwd/<SSID>.psk`. Prefer 5 GHz, with the laptop where the signal is strong (node-1 sees about -61 dBm).
 - Wi-Fi power saving off: iwd `DriverQuirks.PowerSaveDisable = "*"`, plus `rtw88_pci disable_aspm=y` and `rtw88_core disable_lps_deep=y` for the Realtek card. This took ping from node-1 from 58–77 ms to 3–5 ms. The regulatory domain is set to DK. The machine never sleeps.
-- A watchdog timer: if the router stops answering pings for a few minutes, restart the Wi-Fi service, and reboot if that doesn't help.
+- A watchdog (`nix/features/wifi-watchdog.nix`) pings the router and 1.1.1.1 every minute and only counts a failure when neither answers. After 3 failed minutes it restarts iwd, after 6 it reloads the `rtw88_8821ce` driver, after 10 it reboots, and then once an hour. Its state lives in `/var/lib/wifi-watchdog`, so after recovery, even after a reboot, it sends an ntfy alert saying how long the Wi-Fi was down and what it did. It depends on the `alerts` feature for `ntfy-send`.
 - The Wi-Fi link between laptop and router caps every upload and video stream. Measure it once with iperf3 so you know the ceiling.
 
 **Request path for `photos.kristianpedersen.dk`**
@@ -285,7 +290,7 @@ Photos live on a Longhorn volume, and each app's database lives in its own Cloud
 
 - No disk encryption (decision log). The disk is addressed as `/dev/disk/by-id/nvme-eui.000000000000000100a07519238f128f`.
 - 1 GB EFI partition (systemd-boot), plus one ZFS pool `tank` over the rest of the disk (472 GB), with `ashift=12`, `compression=zstd` and `atime=off`. `networking.hostId` is `9eb71d93` and must never change.
-- Datasets `root` (/), `nix` (/nix) and `log` (/var/log). The dataset `tank/incus` has no mountpoint and is handed to Incus as its storage pool, so VM disks are ZFS volumes.
+- Datasets `root` (/), `nix` (/nix) and `log` (/var/log). The dataset `tank/incus` has no mountpoint and is the Incus storage pool `local`, so VM disks are ZFS volumes. The pool is created by hand when bootstrapping (phase 3), because its `source` is member-specific in a cluster.
 - ZFS ARC capped at 512 MB (`zfs.zfs_arc_max=536870912`) to protect VM memory, and monthly scrubs on.
 
 **Longhorn**
@@ -374,11 +379,11 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
 
 1. **Prerequisites.** Accounts: UpCloud (prepaid, automatic top-up off), GitHub, Tailscale and a DNS provider. Also a domain, a DHCP reservation for the laptop's Wi-Fi address, virtualization enabled in the BIOS, your admin age key created and backed up, and an ntfy topic with an access token, subscribed in the ntfy app on your phone.
    - *Done when:* everything in section 13 marked "before phase 1" is answered.
-   - *Status:* all questions answered; UpCloud, Cloudflare and the admin age key exist. Still open: an offline copy of the age key, UpCloud's billing settings (prepaid, top-up off, low-balance alert), and the ntfy topic and token.
+   - *Status:* all questions answered; UpCloud, Cloudflare and the admin age key exist. ntfy is set up (Supporter plan, reserved topic, tested from the workstation: a token publishes, no token gets 403). Still open: an offline copy of the age key, and UpCloud's billing settings (prepaid, top-up off, low-balance alert).
 2. **Repository and CI.** devenv with secretspec, `.sops.yaml`, and the CI workflow with the secrets checks (SOPS encryption and gitleaks), plus a ruleset that protects `main`. The flake and the folder skeleton moved to later phases: Git doesn't store empty folders, and each CI check arrives with the code it checks.
    - *Done when:* CI passes on a PR that changes only docs, and fails on a PR containing an unencrypted secret.
    - *Status:* done (PRs #1–#3; test PR #2 failed both checks and was closed).
-3. **node-1.** `nix/hosts/node-1` with disko, ZFS, Wi-Fi with its passphrase from SOPS, nftables port forwarding and isolation, Incus preseeded as a one-member cluster with the labbr0 network, Tailscale as a subnet router, comin, OnFailure alerts to ntfy for comin and the Wi-Fi watchdog, and a timer that alerts when UpCloud credit runs low.
+3. **node-1.** `nix/hosts/node-1` with disko, ZFS, Wi-Fi with its passphrase from SOPS, nftables port forwarding and isolation, Incus preseeded as a one-member cluster with the labbr0 network, Tailscale as a subnet router, comin, OnFailure alerts to ntfy for comin and the Wi-Fi watchdog. The timer that alerts when UpCloud credit runs low moved to phase 4, when there's something on UpCloud, and the nftables port forwarding and isolation moved to spike 1, when there's something on `labbr0`.
    - *Done when:* node-1 is on the tailnet, `incus cluster list` shows it, and a commit changing the message of the day reaches it through comin without a push.
    - *How it was installed* (Dec 12, 2026), with no cable and no USB stick:
      1. A minimal config first: disko and ZFS, sops-nix, Wi-Fi, SSH and the power settings. Everything else comes later through comin.
@@ -386,8 +391,9 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
      3. A custom kexec installer (`~/kexec-wifi`, local only because it contains the passphrase) based on `nixos-images.nixosModules.kexec-installer` and `noninteractive`, with iwd, `hardware.enableRedistributableFirmware = lib.mkForce true`, amdgpu and nouveau blacklisted, and the rtw88 power-saving options. The old system runs `/root/kexec/run` and unloads `rtw88_8821ce` 3 seconds later, before the kexec.
      4. `nixos-anywhere --phases disko,install,reboot --extra-files $X --flake .#node-1 --target-host root@192.168.111.50`, where `$X` holds `/etc/ssh/ssh_host_ed25519_key` from 1Password (copied files are owned by root).
      5. comin is installed once with `nixos-rebuild switch --target-host`, after `main` matched the running system exactly.
-   - *Status:* installed; comin deploys `main` (proved with a login-message PR). Still to do: Tailscale (with a hand-made auth key until phase 6), the iwd interface name, Incus with `labbr0`, nftables, the Wi-Fi watchdog and the alerts.
-4. **tofu/seed.** The UpCloud Managed Object Storage instance, the versioned `tofu-state` bucket and its key, and the terrakube bucket where Terrakube keeps state. Local state, encrypted, committed.
+   - *Bootstrapping Incus* (once, by hand on node-1, after the Incus feature is deployed): `incus storage create local zfs source=tank/incus`, then `incus cluster enable node-1`. The preseed in Nix holds only cluster-wide settings (`core.https_address`, `labbr0`, the `default` profile) and is re-applied on every switch.
+   - *Status:* done (Dec 12, 2026). comin deploys `main` (login-message PR), node-1 is on the tailnet (`100.83.136.90`, key expiry off, hand-made auth key), and `incus cluster list` shows node-1 as `database-leader`, ONLINE. ntfy alerts work for failed units and comin, and the Wi-Fi watchdog passed a drill: with iwd stopped, it restarted iwd at minute 3 and reported the outage once back online.
+4. **tofu/seed.** The UpCloud balance timer on node-1 (from phase 3). The UpCloud Managed Object Storage instance, the versioned `tofu-state` bucket and its key, and the terrakube bucket where Terrakube keeps state. Local state, encrypted, committed.
    - *Done when:* both buckets exist, and each key can write and read a test object.
 5. **Terrakube.** nix/features/terrakube.nix on node-1: the API, UI, registry, Dex with a GitHub login, Redis and the executor as Podman containers, plus a local Postgres. Java heaps are capped, and the executor is the standard image. State storage points at the terrakube bucket. Then apply tofu/terrakube from your workstation: the GitHub connection and workspaces for edge and cluster, each tied to its folder, with the VCS webhook enabled and a path filter on that folder. A nightly pg\_dump of Terrakube's database goes to pg-backups/terrakube/. Expose only Terrakube's webhook path through Tailscale Funnel.
    - *Done when:* you log in over Tailscale, and a test PR gets a plan comment through the Funnel.
@@ -422,7 +428,7 @@ A backup counts only once it has been restored. Run every drill once after phase
 - [ ] **Drift:** edit a Deployment by hand with `kubectl edit`; Flux reverts it within its interval.
 - [ ] **Protection:** scan the public URL from a mobile connection; CrowdSec bans the IP and the gateway returns 403.
 - [ ] **Spend ceiling:** the UpCloud low-balance alert fires when its threshold is temporarily raised above the current balance.
-- [ ] **Wi-Fi loss:** switch the access point off for five minutes. node-1 reconnects on its own, and every service recovers without anyone touching the laptop.
+- [ ] **Wi-Fi loss:** switch the access point off for five minutes. node-1 reconnects on its own, and every service recovers without anyone touching the laptop. (A mild version passed in phase 3: `systemctl stop iwd`; the watchdog restarted it after 3 minutes and sent the alert.)
 - [ ] **Terrakube down:** stop its containers and apply a small change to `tofu/edge` from your workstation through the break-glass path in section 6.
 - [ ] **Alerts:** break one thing per sender (a Flux Kustomization, a database backup, a comin deploy, a drift plan in Terrakube) and confirm each alert reaches your phone through ntfy.
 
@@ -466,11 +472,11 @@ Seven questions needed answers from you before phase 1; all are answered. The ve
 Checked so far (phases 2 and 3):
 
 - [x] NixOS release: `nixos-26.11`. The flake uses flake-parts and import-tree (vic/import-tree).
-- [x] nixos-facter: built into NixOS as `hardware.facter.reportPath`; the report is generated with `nix run nixpkgs#nixos-facter -- -o facter.json` and committed. It also writes a networkd rule for `wlp4s0` that matches nothing while iwd names the interface `wlan0` (below).
+- [x] nixos-facter: built into NixOS as `hardware.facter.reportPath`; the report is generated with `nix run nixpkgs#nixos-facter -- -o facter.json` and committed. It also writes a networkd rule for `wlp4s0` that matches nothing, because iwd names the interface `wlan0` (below); the catch-all wireless rule handles DHCP instead.
 - [x] SOPS with a post-quantum admin recipient (`age1pq1…`) and a classic host recipient in the same file works with the SOPS in nixpkgs. An empty `SOPS_AGE_KEY_CMD=` makes sops panic; unset it with `env -u` instead. `SOPS_AGE_SSH_PRIVATE_KEY_FILE` only matches `ssh-ed25519` stanzas, not keys converted with `ssh-to-age`; test a host key with `SOPS_AGE_KEY="$(ssh-to-age -private-key -i key)"`.
 - [x] secretspec's SOPS provider: `[providers] sops = "sops://secrets/workstation.sops.yaml"` in `secretspec.toml`. devenv's own `secretspec:` block in `devenv.yaml` failed ("No provider backend configured"), so secrets are loaded per command with `secretspec run`.
 - [x] sops-nix: `sops.age.sshKeyPaths` uses the host key. A `sops.templates.<name>.path` is a symlink to `/run/secrets/rendered/`. sops-nix runs during activation, so `systemctl status sops-install-secrets` showing inactive is normal.
-- [x] iwd: it creates and names its own interface (`wlan0`, not `wlp4s0`), and it replaces the symlinked `.psk` file with its own copy (adding `PreSharedKey`), so later passphrase changes need the file deleted. Fix the name with iwd's `DriverQuirks.DefaultInterface` (*verify* in phase 3, through `testing-node-1`).
+- [x] iwd: it creates and names its own interface (`wlan0`, not `wlp4s0`), and it replaces the symlinked `.psk` file with its own copy (adding `PreSharedKey`), so later passphrase changes need the file deleted. Tried in phase 3: iwd's `DriverQuirks.DefaultInterface = "*"` keeps the kernel's `wlp4s0`, but applying it live restarts iwd, which removes its own `wlan0` and then finds no default interface ("No default interface for wiphy 0"), leaving node-1 offline until a power cycle. It only works from a fresh boot. Decision: keep `wlan0`, which is just as stable with one Wi-Fi card.
 - [x] Wi-Fi kexec installer: nixos-images' netboot base forces `hardware.enableRedistributableFirmware = false` at priority 70, so it needs `lib.mkForce true` or the Realtek firmware is missing. iwd is not in the netboot image. `amdgpu` and `nouveau` must be blacklisted or the screen goes black and the kexec hangs. `rtw88_8821ce` must be unloaded before the kexec.
 - [x] nixos-anywhere `--extra-files`: files are copied as root; folders must be mode 755.
 - [x] comin (below).
@@ -489,7 +495,11 @@ Still open:
 - [ ] OpenTofu's s3 backend against UpCloud Object Storage: endpoint flags and native locking.
 - [ ] UpCloud: Object Storage pricing at your expected size, and what happens to services and buckets when prepaid credit runs out.
 - [x] comin: `services.comin.remotes = [{ name; url; branches.main.name; }]`; the poll interval is `remotes.*.poller.period` (default 60 s). comin builds `nixosConfigurations.<networking.hostName>` (override with `services.comin.hostname`). `main` is deployed with `switch`; a `testing-<hostname>` branch is deployed with `test`, so a reboot returns to `main`. comin refuses `main` if it isn't a fast-forward. A public repo needs no deploy key.
-- [ ] Incus networking: fixed DHCP leases (`ipv4.address`) through the OpenTofu provider, and NixOS nftables rules living alongside the rules Incus writes for `labbr0`.
+- [x] comin hooks: a failed deployment doesn't fail the `comin` unit, so `OnFailure` can't catch it. `services.comin.postBuildCommand` and `postDeploymentCommand` run a script with `COMIN_PHASE`, `COMIN_STATUS` (`failed` on failure), `COMIN_GIT_SHA`, `COMIN_HOSTNAME` and `COMIN_ERROR_MSG`. When a commit builds to the system already running, comin skips the deployment.
+- [x] Incus on NixOS: the module refuses iptables (`networking.nftables.enable = true` is required). `virtualisation.incus.preseed` is re-applied by `incus-preseed.service` on every switch and merges into existing entities. Clustering needs a specific `core.https_address`, not a wildcard; `net.ipv4.ip_nonlocal_bind = 1` lets Incus bind the tailnet IP before `tailscale0` is up. After `incus cluster enable`, a preseed that sets a storage pool's `source` fails with "Config key \"source\" is cluster member specific", so the pool stays out of the preseed. Networks (`ipv4.address`, `ipv4.nat`) and profiles re-apply fine on the cluster.
+- [x] ntfy.sh: reserved (private) topics need a paid plan; without one, anyone who knows a topic name can read and write it. Publishing with `Authorization: Bearer tk_…` works, and an unauthenticated publish to the reserved topic gets 403.
+- [x] Tailscale: tags can be set on an existing device, so phase 6 should tag node-1 rather than re-register it, which could change its IP and with it the Incus cluster address (*verify* in phase 6). The IP can also be set by hand in the admin console.
+- [ ] Incus networking: fixed DHCP leases (`ipv4.address`) through the OpenTofu provider, and NixOS nftables rules living alongside the rules Incus writes for `labbr0` (spike 1).
 - [ ] Terrakube on NixOS: running its containers through `virtualisation.oci-containers`, OpenTofu engine selection per workspace, and S3-compatible state storage on UpCloud.
 - [ ] Authentik: Helm chart values for an external Postgres, blueprint format for users and OIDC applications, and Immich's OAuth settings.
 - [ ] Tailscale Funnel: serving only Terrakube's webhook path (path mapping in `tailscale serve`), and the exact webhook URL Terrakube registers with GitHub.
