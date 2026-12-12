@@ -12,7 +12,10 @@
     networking.useNetworkd = true;
     networking.wireless.iwd = {
       enable = true;
-      settings.DriverQuirks.PowerSaveDisable = "*"; # No wi-fi power saving
+      settings.DriverQuirks = {
+        PowerSaveDisable = "*"; # No Wi-Fi power save
+        DefaultInterface = "*"; # Keep the kernels wlp4s0 instead of iwd creating wlan0
+      };
     };
 
     # iwd reads saved networks from /var/lib/iwd/<SSID>.psk; sops-nix fills in the passphrase
