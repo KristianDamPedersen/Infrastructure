@@ -31,5 +31,8 @@
     ];
 
     users.motd = "node-1, deployed by comin";
+
+    # Incus requires nftables, also where our lab rules will go.
+    networking.nftables.enable = true;
   };
 }
