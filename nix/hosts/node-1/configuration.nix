@@ -7,6 +7,7 @@
       self.nixosModules.wifi
       self.nixosModules.comin
       self.nixosModules.tailscale
+      self.nixosModules.incus
     ];
 
     sops.defaultSopsFile = ../../secrets/node-1.sops.yaml;
