@@ -8,6 +8,7 @@
       self.nixosModules.comin
       self.nixosModules.tailscale
       self.nixosModules.incus
+      self.nixosModules.alerts
     ];
 
     sops.defaultSopsFile = ../../secrets/node-1.sops.yaml;
