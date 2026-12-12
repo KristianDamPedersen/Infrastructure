@@ -3,18 +3,13 @@
     virtualisation.incus = {
       enable = true;
 
-      # Applied on every switch: Creates or updates, never deletes.
-      # Turning node-1 into a 1 member cluster is a one-time manual step.
+      # Applied on every switch: creates or updates, never deletes.
+      # Only cluster-wide settings belong here. The storage pool's `source` is
+      # member-specific, so the pool is created once by hand when bootstrapping:
+      #   incus storage create local zfs source=tank/incus
+      #   incus cluster enable node-1
       preseed = {
         config."core.https_address" = "100.83.136.90:8443"; # node-1's tailnet ip.
-
-        storage_pools = [
-          {
-            name = "local";
-            driver = "zfs";
-            config.source = "tank/incus"; # empty dataset made by disko.
-          }
-        ];
 
         networks = [
           {
