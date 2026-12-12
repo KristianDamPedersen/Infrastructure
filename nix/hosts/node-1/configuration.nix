@@ -5,6 +5,7 @@
       self.nixosModules.zfs
       self.nixosModules.sops
       self.nixosModules.wifi
+      self.nixosModules.comin
     ];
 
     sops.defaultSopsFile = ../../secrets/node-1.sops.yaml;
