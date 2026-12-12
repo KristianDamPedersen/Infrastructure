@@ -3,7 +3,11 @@
     imports = [
       self.nixosModules.common
       self.nixosModules.zfs
+      self.nixosModules.sops
+      self.nixosModules.wifi
     ];
+
+    sops.defaultSopsFile = ../../secrets/node-1.sops.yaml;
 
     networking.hostName = "node-1";
     networking.hostId = "9eb71d93"; # ZFS requires it
