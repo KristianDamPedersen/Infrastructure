@@ -29,7 +29,7 @@ resource "aws_s3_bucket_versioning" "tofu_state" {
   bucket = upcloud_managed_object_storage_bucket.tofu_state.name
 
   # The key only gets access to the bucket once its policy attached.
-  depends_on = [upcloud_managed_object_storage_policy.bucket]
+  depends_on = [upcloud_managed_object_storage_user_policy.bucket]
 
   versioning_configuration {
     status = "Enabled"

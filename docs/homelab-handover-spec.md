@@ -1,12 +1,12 @@
 # Homelab handover spec
 
-Dec 11, 2026 · @Kristian · last updated Dec 12, 2026
+Dec 11, 2026 · @Kristian · last updated Dec 16, 2026
 
-**Status (Dec 12, 2026):** phase 1 mostly done (offline copy of the age key and UpCloud billing settings are still open). Phases 2 and 3 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog. Spike 1 passed; next is spike 2, then phase 4. Section 13 holds every *verify* outcome so far.
+**Status (Dec 16, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spike 1 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Next is spike 2, then phase 5. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
-The lab runs on one 16 GB laptop today and is designed so a second node, and later a third, can join without a redesign. Both laptops connect over Wi-Fi only, so each one routes traffic for its own VMs. The first service is Immich, replacing Google Photos for two people. Deploying it touches every layer: NixOS on the metal, VMs built by OpenTofu, Talos Kubernetes, Flux, CloudNativePG databases, Longhorn storage, public HTTPS from the home IP and encrypted off-site backups to UpCloud. Terrakube runs the OpenTofu workspaces and Authentik provides single sign-on from day one.
+The lab runs on one 16 GB laptop today and is designed so a second node, and later a third, can join without a redesign. Both laptops connect over Wi-Fi only, so each one routes traffic for its own VMs. The first service is Immich, replacing Google Photos for two people. Deploying it touches every layer: NixOS on the metal, VMs built by OpenTofu, Talos Kubernetes, Flux, CloudNativePG databases, Longhorn storage, public HTTPS from the home IP and encrypted off-site backups to UpCloud. GitHub Actions runs OpenTofu, and Authentik provides single sign-on from day one.
 
 This document is a handover for implementation in Claude Code. Sections 2 to 8 record decisions and constraints. Section 9 specifies Immich, section 10 gives the build order with acceptance criteria, and section 13 lists facts to check against current docs before writing code. Anything marked *verify* was true when researched but depends on versions that move.
 
@@ -23,7 +23,7 @@ This document is a handover for implementation in Claude Code. Sections 2 to 8 r
 
 ## 2. Decision log
 
-Each row is settled unless section 13 reopens it. Implementation should follow these choices and raise any conflict rather than quietly swapping a tool.
+Each row is settled unless section 13 reopens it. Rows with an architecture decision record link to it; the record holds the context, the options considered and the consequences. Implementation should follow these choices and raise any conflict rather than quietly swapping a tool.
 
 | Area | Decision | Why | Rejected |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Each row is settled unless section 13 reopens it. Implementation should follow t
 | Provisioning | OpenTofu with three separate states: `seed`, `edge`, `cluster` | Small blast radius; a cluster change can never touch the bootstrap state | One state; Terraform |
 | Kubernetes | Talos Linux in Incus VMs: one control plane that runs no apps, and one worker | Immutable and API-driven, with an OpenTofu provider | k3s on NixOS |
 | Cluster GitOps | Flux, bootstrapped once by OpenTofu, then managing itself | The owner's existing tool | Argo CD |
-| Database | CloudNativePG in the cluster: one small Postgres `Cluster` per app (Immich, Authentik), with roles, databases and extensions declared in Git | No Nix needed at apply time; Immich can have superuser on its own cluster; a streaming replica arrives with node 2; Immich's chart recommends it | A NixOS VM (pg-1) installed by nixos-anywhere, which needs Nix inside Terrakube's executor; ext-postgres-operator |
+| Database | CloudNativePG in the cluster: one small Postgres `Cluster` per app (Immich, Authentik), with roles, databases and extensions declared in Git | No Nix needed at apply time; Immich can have superuser on its own cluster; a streaming replica arrives with node 2; Immich's chart recommends it | A NixOS VM (pg-1) installed by nixos-anywhere, which needs Nix in the OpenTofu runner; ext-postgres-operator |
 | Block storage | Longhorn on a dedicated Talos user volume; 1 replica now, 2 once node 2 joins | Replicated storage that grows with nodes and fits in 16 GB | Rook-Ceph (too heavy); NFS from host ZFS |
 | Backups | CloudNativePG's Barman Cloud plugin for Postgres and the VolSync restic mover for volumes, both to UpCloud Object Storage | One encrypted off-site copy, as the owner chose | A second local backup repository |
 | Public ingress | Straight to the home IP; the router forwards 80 and 443 to node-1, which hands them to one LoadBalancer IP on its private lab network | Full home upload bandwidth for video, no relay quota | UpCloud relay VPS (0.5 TiB fair-transfer allowance on the smallest plan); Cloudflare proxy (its terms bar video on free plans) |
@@ -45,22 +45,21 @@ Each row is settled unless section 13 reopens it. Implementation should follow t
 | Protection | CrowdSec agents, a bouncer at the gateway and the community blocklist; lab network isolated from the home LAN by nftables on the host | Free, with shared threat data | Cloudflare |
 | CNI | Cilium with kube-proxy replacement, LB-IPAM and L2 announcements | LoadBalancer IPs on bare metal from one component | flannel plus MetalLB |
 | Secrets | SOPS with age everywhere: sops-nix on hosts, Flux decryption in the cluster, and secretspec (SOPS provider) for workstation secrets inside devenv. The admin age key is post-quantum (`age1pq1…`), stored only in 1Password and fetched with `SOPS_AGE_KEY_CMD` | One tool across every layer; no private key on disk | Vault; External Secrets; secretspec's keyring provider |
-| OpenTofu state | UpCloud Managed Object Storage, created by a small local `seed` state; OpenTofu state encryption on | State lives outside everything it builds | S3 backend driven from a workstation |
+| OpenTofu state | `edge` and `cluster` keep their state in the `tofu-state` bucket through the `s3` backend with a lock file. `seed` creates that storage and keeps its own state encrypted in Git ([ADR-0001](decisions/0001-seed-state-encrypted-in-git.md)). OpenTofu state encryption is on everywhere | State lives outside everything it builds | `seed`'s state in the bucket it creates; unencrypted state in Git |
+| Object storage | One UpCloud Managed Object Storage service in `europe-2`, Frankfurt ([ADR-0002](decisions/0002-object-storage-in-frankfurt.md)), on a public endpoint with one user and key per bucket, each limited to its own bucket ([ADR-0003](decisions/0003-one-object-storage-user-per-bucket.md)). `tofu-state` is versioned through the `aws` provider ([ADR-0004](decisions/0004-bucket-versioning-through-the-aws-provider.md)) | Copenhagen refused new services; a leaked key exposes one bucket; UpCloud's provider can't turn on versioning | `europe-4`, Copenhagen; a private endpoint behind a VPN; one key for every bucket |
 | Admin network | Tailscale only, with ACLs managed in OpenTofu | The owner's existing network | SSH or APIs open to the LAN |
 | Cloud spend | UpCloud prepaid credit, automatic top-up off, low-balance alert | A real ceiling on spend | Pay-as-you-go billing |
 | DNS | Cloudflare, DNS only (proxy off on every record). `tofu/edge` manages the zone plus an apex and a wildcard record pointing at the static home IP. The domain stays registered at Hostinger; only its nameservers point at Cloudflare | Official OpenTofu provider and native cert-manager DNS-01; no per-app DNS changes | Hostinger DNS (no OpenTofu provider or cert-manager webhook found); deSEC (community provider and webhook); external-dns |
 | Machine learning | Immich ML on CPU in phase 1 | Passing a laptop's discrete GPU into a VM is fragile | GTX 1050 passthrough (later, section 12) |
 | Host networking | Wi-Fi only, with iwd joining the network and systemd-networkd doing DHCP. The interface keeps iwd's name `wlan0` (section 13). Each host routes for its VMs on a private Incus network (labbr0) with NAT out, and nftables DNATs 80 and 443 to the Gateway | A Wi-Fi client can't bridge other MAC addresses, and no wired connection is available | Bridging the VMs onto the LAN; a lab VLAN on the router (both need Ethernet) |
-| OpenTofu runs | Terrakube on the node-1 host as Nix-managed containers, with its own local Postgres. edge and cluster are Terrakube workspaces; seed stays local. No workspace needs Nix, so the standard executor works. Login through Dex with GitHub | Plan and apply history, a private module registry, and a portfolio piece. Living on the host keeps it working when the cluster is down | Terrakube inside the cluster (it would manage its own host); Atlantis; plain workstation runs |
+| OpenTofu runs | GitHub Actions on GitHub-hosted runners: plan on PRs from this repository, apply on merge, and `cluster` applies only after approval in a GitHub Environment. Jobs that need the lab join the tailnet as ephemeral `tag:ci` nodes limited to the API ports. One age key, the only GitHub secret, decrypts `secrets/ci.sops.yaml`. `seed` stays on the workstation ([ADR-0005](decisions/0005-run-opentofu-in-github-actions.md)) | No service on a host with about 1 GB to spare; `edge` still runs when node-1 is down | Terrakube on node-1 (2 GB and seven containers); Atlantis on node-1; a self-hosted runner (GitHub advises against them on public repositories); workstation runs |
 | Identity | Authentik in the cluster, deployed by Flux, its database in its own CloudNativePG cluster; apps sign in over OIDC, configured by Authentik blueprints in Git. The owner signs in with an Authentik account; the second user signs in with Google through an Authentik OAuth source whose enrollment is limited to an allowlist | Single sign-on for both users from the start; no Redis needed since Authentik 2025.10 | Authelia (lighter, but fewer protocols); local accounts per app; open Google enrollment (any Google account could sign up) |
-| Terrakube triggers | GitHub webhooks through Tailscale Funnel, exposing only Terrakube's webhook path on node-1. Plans post on PRs; edge applies on merge; cluster applies by hand | Infrastructure changes are reviewed in the PR with their plan; no router port and no dependency on the cluster | Scheduled polling (no plans on PRs); a GitHub Action calling Terrakube's API; a route through the cluster Gateway |
 | App delivery | Own projects are tenants: signed OCI charts from their own repos, pulled by semver range, inside a namespace, quota and network policy defined here. Third-party apps stay platform-managed under flux/apps/ | App configuration lives with the app; the platform keeps control of exposure, access and resources | App configuration copied into this repo; exact pins bumped by Renovate (more review, more noise) |
-| Alerts | ntfy.sh Supporter plan ($5/month, see README) for a reserved topic only your account can use, plus access tokens. Senders: Flux Alerts, a backup-status CronJob, Terrakube templates, and on node-1 the `ntfy-send` script used by `notify@` OnFailure units, comin's build and deployment hooks, the Wi-Fi watchdog and an UpCloud balance timer | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
-| Terrakube configuration | A tofu/terrakube root, applied from your workstation, manages the organization, GitHub connection, workspaces, webhooks, templates and variables. A nightly pg\_dump backs up Terrakube's own database | Keeps the declarative goal; rebuilding Terrakube is start the containers, then apply one root | Configuring Terrakube by hand in its UI |
+| Alerts | ntfy.sh Supporter plan ($5/month, see README) for a reserved topic only your account can use, plus access tokens. Senders: Flux Alerts, a backup-status CronJob, an UpCloud balance CronJob, the nightly OpenTofu drift plan in GitHub Actions, and on node-1 the `ntfy-send` script used by `notify@` OnFailure units, comin's build and deployment hooks and the Wi-Fi watchdog | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
 
 ## 3. Hardware and phase-1 sizing
 
-Phase 1 runs on one laptop: an AMD Ryzen 5 3550H (4 cores, 8 threads), 16 GB RAM of which 15 GiB is usable because the integrated GPU reserves about 1 GiB, a GTX 1050, a 512 GB Micron 2200V NVMe disk and a Realtek RTL8821CE Wi-Fi 5 card (one antenna). It hosts Terrakube directly on the NixOS host and two Talos VMs: a control plane that runs no apps, and a worker for Authentik, Immich, their databases and everything else. Everything requested fits, but with about 1 GB of RAM to spare rather than the 2 GB first planned (the table below assumes 16 GB), and every component still gets an explicit memory limit rather than its default. A second laptop with similar specs arrives later. The existing Hostinger VPS is being decommissioned and plays no part.
+Phase 1 runs on one laptop: an AMD Ryzen 5 3550H (4 cores, 8 threads), 16 GB RAM of which 15 GiB is usable because the integrated GPU reserves about 1 GiB, a GTX 1050, a 512 GB Micron 2200V NVMe disk and a Realtek RTL8821CE Wi-Fi 5 card (one antenna). It hosts two Talos VMs: a control plane that runs no apps, and a worker for Authentik, Immich, their databases and everything else. Everything requested fits with about 3 GB of RAM to spare (the table below assumes 16 GB). Moving OpenTofu runs from Terrakube on the host to GitHub Actions freed 2 GB; every component still gets an explicit memory limit rather than its default. A second laptop with similar specs arrives later. The existing Hostinger VPS is being decommissioned and plays no part.
 
 **Laptop requirements before installing**
 
@@ -74,10 +73,9 @@ Phase 1 runs on one laptop: an AMD Ryzen 5 3550H (4 cores, 8 threads), 16 GB RAM
 | Machine | vCPU | RAM | Disk |
 | --- | --- | --- | --- |
 | node-1 host: NixOS, Incus, ZFS with ARC capped at 512 MB | shared | 1.5 GB | 30 GB |
-| Terrakube on the host: API, executor, registry, UI, Dex, Redis, local Postgres | shared | 2 GB | 10 GB |
 | talos-cp-1: control plane, no apps | 2 | 2 GB | 15 GB |
 | talos-w-1: worker for every app and database | 4 | 8.5 GB | 30 GB system, 320 GB Longhorn |
-| Headroom, backed by zram swap on the host |  | 2 GB planned, about 1 GB real | about 60 GB free in the ZFS pool |
+| Headroom, backed by zram swap on the host |  | 4 GB planned, about 3 GB real | about 60 GB free in the ZFS pool |
 
 The vCPU counts assume at least 6 CPU threads; the laptop has 8. CPU can be overcommitted safely, memory can't, so the memory limits below are what matters. They add up to 1.9 of 2 GB on the control plane and 7.9 of 8.5 GB on the worker. Flux runs on the control plane (it tolerates the taint) to keep the worker within its limit:
 
@@ -96,7 +94,7 @@ The vCPU counts assume at least 6 CPU threads; the laptop has 8. CPU can be over
 | Envoy Gateway, CrowdSec | w-1 | 0.3 GB each | Fixed |
 | cert-manager, VolSync, CloudNativePG operator, Valkey | w-1 | 0.1 GB each | Fixed |
 
-On the host, Terrakube's Java services get capped heaps (`-Xmx`), and the executor only needs real memory while a run is going. Turn on zram so a brief spike is compressed instead of killing a VM, take a baseline after phase 9 and the real measurement after phase 11 before changing any number. Node 2 is the real relief: Authentik and Immich ML move there, and the squeeze ends.
+Turn on zram so a brief spike is compressed instead of killing a VM, take a baseline after phase 9 and the real measurement after phase 11 before changing any number. Node 2 is the real relief: Authentik and Immich ML move there, and the squeeze ends.
 
 About 230 GB is left for the photo library once system disks, Longhorn overhead and snapshots are counted. The Google Photos export is about 50 GB, so the disk is no longer the tight limit; memory is.
 
@@ -119,18 +117,17 @@ Infrastructure/
 │                            # talosctl, kubectl, flux, incus client, cilium-cli)
 ├── secretspec.toml          # declared workstation secrets, SOPS provider
 ├── .sops.yaml               # age recipients per path
-├── .github/workflows/ci.yaml
-├── secrets/                 # workstation.sops.yaml (secretspec's store)
+├── .github/workflows/       # ci.yaml (checks); later tofu.yaml (plan, apply, drift)
+├── secrets/                 # workstation.sops.yaml (secretspec's store); later ci.sops.yaml
 ├── README.md                # running costs
 ├── nix/
 │   ├── parts.nix            # flake-parts systems
 │   ├── features/            # common, zfs, sops, wifi, wifi-watchdog, comin, tailscale,
-│   │                        # incus, alerts; later terrakube
+│   │                        # incus, alerts
 │   ├── hosts/node-1/        # default.nix, configuration.nix, hardware.nix, disks.nix, facter.json
 │   └── secrets/             # node-1.sops.yaml
 ├── tofu/
 │   ├── seed/                # object storage + state buckets; local encrypted state
-│   ├── terrakube/           # Terrakube org, workspaces, webhooks, templates
 │   ├── edge/                # DNS records, backup buckets and keys, Tailscale ACLs
 │   ├── cluster/             # Talos image, Incus VMs, Talos config, Cilium + Flux bootstrap
 │   └── modules/             # incus-vm, talos-node
@@ -142,7 +139,7 @@ Infrastructure/
 │   │                        # admission policies, default network policies
 │   ├── apps/{authentik,immich}/   # platform-managed: third-party charts configured here
 │   └── tenants/<app>/            # own projects: signed OCI chart from another repo
-└── docs/                    # this spec, platform-contract.md, runbooks, decisions
+└── docs/                    # this spec, platform-contract.md, runbooks, decisions/ (ADRs)
 ```
 
 **Conventions**
@@ -150,13 +147,13 @@ Infrastructure/
 - Pin every version: `flake.lock`, OpenTofu provider lock files, HelmRelease chart versions and image tags. Renovate opens update PRs for Flux and OpenTofu; the update-flake-lock action opens weekly PRs for Nix.
 - Flux Kustomizations apply in order with `dependsOn`: `infra-controllers`, then `infra-configs`, then `apps`.
 - No plain-text secrets anywhere in the repo. Files named `*.sops.yaml` are encrypted, and CI fails if one isn't. The SOPS config file `.sops.yaml` matches that pattern too and is excluded from the check. gitleaks scans every PR for secrets elsewhere.
-- Each OpenTofu root has its own backend key and never reads another root's state. Values pass between roots through explicit outputs written to SOPS files, or as variables.
+- Each OpenTofu root has its own backend key and never writes another root's state. Values pass between roots only as outputs: `cluster` reads `edge`'s outputs with a `terraform_remote_state` data source (*verify* with state encryption), and anything a host needs is written to a SOPS file.
 - comin applies `main`. A `testing-<host>` branch lets you try a host change before merging.
 - Before merging a host change, check that `nixosConfigurations.<host>.config.system.build.toplevel` evaluates to a new path. A feature that is defined but not imported builds fine in CI and changes nothing.
 - Network changes on node-1 (iwd, networkd, the firewall) run `nixos-rebuild dry-activate --target-host` first and must not restart the service that carries the connection. Arm a dead man's switch (`systemd-run --unit=deadman --on-active=15min systemctl reboot`) before testing one, and delete `testing-<host>` straight away if it cuts the connection, or comin deploys it again after the reboot.
 - A oneshot service that failed is not started again by a switch; start it by hand after deploying the fix.
 - Roll back from the systemd-boot menu. comin keeps its own profile (`system-profiles/comin`), so `nixos-rebuild --rollback` would use the stale `system` profile from the install.
-- CI runs `nix flake check`, builds every `nixosConfiguration`, runs `tofu fmt -check` and `tofu validate` on each root, and renders `flux/` with flux-local or kubeconform. Each check is added in the phase that adds the code it checks (today: secrets and Nix). CI never deploys anything. The `protect-main` ruleset requires a PR and the CI checks before merging to `main`.
+- CI runs `nix flake check`, builds every `nixosConfiguration`, runs `tofu fmt -check` and `tofu validate` on each root, and renders `flux/` with flux-local or kubeconform. Each check is added in the phase that adds the code it checks (today: secrets and Nix). Apart from the OpenTofu workflow (section 6), CI never deploys anything. The `protect-main` ruleset requires a PR and the CI checks before merging to `main`.
 
 **Apps from other repositories (tenants)**
 
@@ -184,52 +181,53 @@ Every secret is encrypted with SOPS and age. Each one is created by exactly one 
 - an admin key: yours, a post-quantum age key (`age1pq1…`) kept in 1Password (item `infrastructure-admin-key`, field `credential`), with an offline copy. It is separate from your SSH login key (`infrastructure-admin`), so replacing one never forces re-encrypting with the other
 - the SSH host key of each NixOS machine, converted with `ssh-to-age`. Each host key is generated in 1Password before the install (node-1: item `node-1-ssh-host-key`) and copied onto the machine by `nixos-anywhere --extra-files`, so its secrets can be encrypted before it exists and decrypt on first boot
 - one Flux cluster key
+- one CI key, kept only as the GitHub Actions secret `SOPS_AGE_KEY`, which decrypts `secrets/ci.sops.yaml` for the OpenTofu workflow
 
-`.sops.yaml` decides which recipients each path is encrypted for, using YAML anchors (`&admin`, `&node-1`) so each key is written once: `secrets/workstation.sops.yaml` goes to admin only, `nix/secrets/node-1.sops.yaml` goes to admin plus node-1, `flux/**` will go to admin plus Flux, and so on.
+`.sops.yaml` decides which recipients each path is encrypted for, using YAML anchors (`&admin`, `&node-1`) so each key is written once: `secrets/workstation.sops.yaml` goes to admin only, `secrets/ci.sops.yaml` goes to admin plus CI, `nix/secrets/node-1.sops.yaml` goes to admin plus node-1, `flux/**` will go to admin plus Flux, and so on.
 
 | Secret | Created by | Stored as | Used by |
 | --- | --- | --- | --- |
-| UpCloud API token | You, by hand | secretspec, in `secrets/workstation.sops.yaml` (`UPCLOUD_TOKEN`), loaded per command with `secretspec run` | OpenTofu |
-| Object storage keys (state, pg-backups, immich-restic) | `tofu/seed`, `tofu/edge` | State keys in SOPS for your workstation; app keys as Kubernetes Secrets written by the cluster workspace | OpenTofu backends, CloudNativePG, VolSync |
+| UpCloud API token | You, by hand | secretspec, in `secrets/workstation.sops.yaml` (`UPCLOUD_TOKEN`), loaded per command with `secretspec run`; `secrets/ci.sops.yaml` for CI | OpenTofu |
+| Object storage keys (tofu-state, pg-backups, immich-restic) | `tofu/seed`, `tofu/edge` | The `tofu-state` key in SOPS for your workstation and CI; app keys as Kubernetes Secrets written by the `cluster` root | OpenTofu backends, CloudNativePG, VolSync |
+| State passphrases for `edge` and `cluster` | You, once | secretspec and `secrets/ci.sops.yaml`, with a copy in 1Password | OpenTofu state encryption |
+| CI age key | You, once | The GitHub Actions secret `SOPS_AGE_KEY`; its recipient in `.sops.yaml` | The OpenTofu workflow |
+| Tailscale OAuth client for CI (`tag:ci`, ephemeral nodes) | You, by hand in the admin console; `tofu/edge` owns the ACL from phase 6 | `secrets/ci.sops.yaml` | The OpenTofu workflow's `cluster` jobs |
 | Tailscale OAuth client for tagged devices | `tofu/edge` | SOPS in `nix/secrets/` | node-1 |
 | Tailscale auth key (temporary, until phase 6) | You, by hand in the admin console | `nix/secrets/node-1.sops.yaml` | node-1 |
 | Flux age key | You, once | SOPS for the admin key; `tofu/cluster` creates the `sops-age` Secret | kustomize-controller |
 | Git deploy keys (read-only) | You, or the GitHub provider | Flux bootstrap | Flux only. comin pulls the public repo over HTTPS and needs none |
-| Cloudflare API token for OpenTofu (zone DNS edit) | You | secretspec / a sensitive Terrakube variable | `tofu/edge` |
+| Cloudflare API token for OpenTofu (zone DNS edit) | You | secretspec and `secrets/ci.sops.yaml` | `tofu/edge` |
 | Cloudflare API token for cert-manager (DNS edit on this zone only) | You | A Kubernetes Secret written by the cluster workspace | cert-manager DNS-01 |
 | Immich database credentials | CloudNativePG | Kubernetes Secret in the `immich` namespace | Immich |
 | restic repository password | You | SOPS in `flux/apps/immich/` | VolSync |
-| Terrakube secrets (Dex GitHub OAuth app, internal tokens, its Postgres password) | You, once | SOPS in nix/secrets/node-1.sops.yaml | Terrakube containers on node-1 |
 | Wi-Fi passphrase (`wifi-passphrase`) | You | `nix/secrets/node-1.sops.yaml`; sops-nix renders iwd's `/var/lib/iwd/khazad-dum.psk` from a template | iwd on node-1 |
 | node-1 SSH host key | You, in 1Password | 1Password; on node-1's disk in `/etc/ssh/` | sshd, sops-nix |
 | Authentik secret key and bootstrap admin password | You, once | SOPS in flux/apps/authentik/ | Authentik |
 | Google OAuth client (ID and secret) | You, in Google Cloud Console; scopes `openid email profile` only | SOPS in flux/apps/authentik/ | Authentik's Google source |
 | User list (both email addresses, the Google allowlist) | You | SOPS in flux/apps/authentik/, so no email address is public | Authentik blueprints |
 | Immich OIDC client secret | You, once | SOPS, read by both the Authentik blueprint and the Immich release | Authentik, Immich |
-| GitHub webhook secret | Terrakube, when the webhook is enabled | Terrakube and GitHub's webhook settings | Terrakube's webhook endpoint behind Funnel |
-| ntfy topic name and access tokens | You, once, in the ntfy.sh account | `NTFY_TOPIC`/`NTFY_TOKEN` in secretspec; `ntfy-topic`/`ntfy-token` in `nix/secrets/node-1.sops.yaml`; later flux/ and a Terrakube variable. One token per sender, so each can be revoked alone | Every alert sender |
+| ntfy topic name and access tokens | You, once, in the ntfy.sh account | `NTFY_TOPIC`/`NTFY_TOKEN` in secretspec; `ntfy-topic`/`ntfy-token` in `nix/secrets/node-1.sops.yaml`; later flux/ and `secrets/ci.sops.yaml`. One token per sender, so each can be revoked alone | Every alert sender |
 
 **OpenTofu state**
 
-- `tofu/seed` uses a local state file, encrypted with OpenTofu state encryption (passphrase key provider) and committed to Git. It creates the UpCloud Managed Object Storage instance, a versioned `tofu-state` bucket and the `terrakube` bucket, with their keys. Nothing else ever manages these.
-- `edge` and `cluster` are Terrakube workspaces, connected with a `cloud` block. Terrakube runs plan and apply in its standard executor and keeps their state in the `terrakube` bucket. State encryption stays on; its passphrase is a sensitive workspace variable in Terrakube.
-- Break-glass when Terrakube is down: pull the state, switch that root to the `s3` backend in `tofu-state`, and apply from your workstation. The restore drills in section 11 include this once.
-- Keep the state passphrase in your password manager as well. Losing it makes every state unreadable.
-- `tofu/terrakube` runs from your workstation with the `s3` backend in `tofu-state`. It manages Terrakube itself: the organization, the GitHub connection, workspaces with their webhooks and path filters, templates and variables. Rebuilding Terrakube from scratch means starting its containers and applying this root.
+- `tofu/seed` uses a local state file, encrypted with OpenTofu state encryption (passphrase key provider) and committed to Git ([ADR-0001](decisions/0001-seed-state-encrypted-in-git.md)). It creates the UpCloud Managed Object Storage service in `europe-2` ([ADR-0002](decisions/0002-object-storage-in-frankfurt.md)), the versioned `tofu-state` bucket ([ADR-0004](decisions/0004-bucket-versioning-through-the-aws-provider.md)) and one user and key per bucket ([ADR-0003](decisions/0003-one-object-storage-user-per-bucket.md)). Nothing else ever manages these. It runs only from your workstation, with `secretspec run`.
+- `edge` and `cluster` use the `s3` backend in `tofu-state`, one key per root (`edge/terraform.tfstate`, `cluster/terraform.tfstate`), with `use_lockfile = true` (*verify*). State encryption stays on; the passphrases live in secretspec and `secrets/ci.sops.yaml`.
+- Break-glass when GitHub Actions is unavailable: apply from your workstation with `secretspec run`. The backend is the same, so nothing has to be switched. The restore drills in section 11 include this once.
+- Keep every state passphrase in your password manager as well. Losing one makes that state unreadable.
 
 **How infrastructure changes flow**
 
-Every change under `tofu/` goes through a PR with its plan posted on it, and only a merge to `main` can apply it. GitHub reaches Terrakube through Tailscale Funnel, which makes only Terrakube's webhook path public. The router stays closed and nothing routes through the cluster.
+Every change under `tofu/edge/` or `tofu/cluster/` goes through a PR with its plan posted on it, and only a merge to `main` can apply it ([ADR-0005](decisions/0005-run-opentofu-in-github-actions.md)). The workflow runs on GitHub-hosted runners; nothing in the lab listens for GitHub.
 
-1. A PR changes files under `tofu/edge/` or `tofu/cluster/`.
-2. GitHub sends a signed webhook to the Funnel address on node-1, which forwards it to Terrakube. Requests without the webhook secret are rejected.
-3. Each workspace's webhook rules filter on changed paths (`tofu/edge/**`, `tofu/cluster/**`), so only the affected workspace runs. Its plan-only template posts the plan as a PR comment and updates it on later pushes.
-4. After merge, `edge` applies automatically. `cluster` plans, then waits for someone to apply it in the Terrakube UI, because a bad plan there can replace a Talos node.
-5. A nightly plan-only run per workspace reports drift when the plan isn't empty (*verify* Terrakube's scheduling).
+1. A PR changes files under `tofu/edge/` or `tofu/cluster/`. Path filters pick the affected roots.
+2. The workflow runs only for PRs from branches in this repository. PRs from forks get no secrets and run no plan.
+3. The job decrypts `secrets/ci.sops.yaml` with the CI age key, runs `fmt -check`, `validate` and `plan`, and posts the plan as a PR comment, updated on later pushes. Only `cluster` jobs join the tailnet, as an ephemeral `tag:ci` node whose ACL allows the Incus, Talos and Kubernetes API ports and nothing else. `edge` talks only to public APIs.
+4. After merge, `edge` applies automatically. `cluster` plans, then waits for approval in the `cluster` GitHub Environment, because a bad plan there can replace a Talos node.
+5. A nightly scheduled plan per root uses `-detailed-exitcode` and posts to ntfy when the plan isn't empty.
 
-Workspace settings: `restrictApplyToConfiguredBranch` on, so PR events can only run plan-only templates; "Allow Apply via PR Comment" off. When a change needs `edge` before `cluster` (a new bucket the cluster uses), split it into two PRs and merge them in that order.
+A `concurrency` group per root keeps two runs from overlapping, on top of the backend's lock file. Plans and logs are public on a public repository, so every secret variable and output is marked `sensitive`. When a change needs `edge` before `cluster` (a new bucket the cluster uses), split it into two PRs and merge them in that order.
 
-**Outputs that other layers need.** Nothing in Terrakube commits to Git. The `cluster` workspace reads `edge`'s outputs and writes them as Kubernetes Secrets with the Kubernetes provider: bucket keys for CloudNativePG and VolSync, and the DNS token for cert-manager. Flux manifests reference those Secrets by name. From phase 6, node-1 joins Tailscale with a tag-scoped OAuth client kept in its SOPS file, so there are no expiring auth keys to rotate. Until then (phase 3) it uses a hand-made auth key, because `tofu/edge` doesn't exist yet. Anything else a host needs from OpenTofu goes through a small `just sync-secrets` command that writes the SOPS file and opens a PR.
+**Outputs that other layers need.** CI never commits to Git. The `cluster` root reads `edge`'s outputs and writes them as Kubernetes Secrets with the Kubernetes provider: bucket keys for CloudNativePG and VolSync, and the DNS token for cert-manager. Flux manifests reference those Secrets by name. From phase 6, node-1 joins Tailscale with a tag-scoped OAuth client kept in its SOPS file, so there are no expiring auth keys to rotate. Until then (phase 3) it uses a hand-made auth key, because `tofu/edge` doesn't exist yet. Anything else a host needs from OpenTofu goes through a small `just sync-secrets` command that writes the SOPS file and opens a PR.
 
 ## 7. Network and public ingress
 
@@ -366,24 +364,23 @@ flux/apps/immich/
 
 Build the lab in eleven phases, bottom layer first. Each phase ends with a check that proves it works before the next one starts. Phase 4 needs only the internet, so it can run alongside phase 3.
 
-**Risk spikes, run as early as possible.** Six assumptions could change the design if they fail. Each one gets a throwaway test at the earliest point it can run, before anything is built on top of it. Record each result in section 13.
+**Risk spikes, run as early as possible.** Five assumptions could change the design if they fail. Each one gets a throwaway test at the earliest point it can run, before anything is built on top of it. Record each result in section 13.
 
 | Spike | Proves | Run it | If it fails |
 | --- | --- | --- | --- |
 | 1. Routed lab network | A throwaway Talos VM on `labbr0` gets its fixed lease, Cilium announces a LoadBalancer IP there, and node-1's DNAT reaches a test page from another device on the home LAN | Right after phase 3, before any OpenTofu code. Built by hand together; afterwards a short bullet summary of the steps goes in section 13, not a maintained runbook. **Passed** Dec 12, 2026 | Route the LB pool from node-1 to the worker's IP instead of L2 announcements, or DNAT to a NodePort |
-| 2. Memory budget | Both Talos VMs and Terrakube fit within the limits in section 3, now with about 1 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11 | Lower Immich ML and Authentik limits first, turn on zram earlier, and stop Terrakube's executor between runs |
-| 3. Terrakube on NixOS | Every container runs through `oci-containers`, Dex login works over Tailscale, and a run plans against state in UpCloud | Start of phase 5 | Apply `edge` and `cluster` from your workstation with the `s3` backend until it's fixed; nothing else depends on Terrakube |
-| 4. Funnel webhook | Only the webhook path is public, GitHub's signed delivery reaches Terrakube, and a plan comment appears on a test PR | Phase 5 | Scheduled plan runs instead of webhooks, giving up plans on PRs |
-| 5. CloudNativePG with VectorChord | A cluster boots from an image with VectorChord, the `immich` role is superuser, and Immich's version check passes against it | Phase 9, before Authentik and Immich | Build a small image in CI: CloudNativePG's Postgres image plus VectorChord, pinned with the Immich version |
-| 6. Immich mobile sign-in | Both phone apps sign in through Authentik over mobile data | Start of phase 11, before migrating any photos | Leave password login on until it works; web sign-in is unaffected |
+| 2. Memory budget | Both Talos VMs fit within the limits in section 3, with about 3 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11 | Lower Immich ML and Authentik limits first, and turn on zram earlier |
+| 3. CI on the tailnet | A GitHub-hosted runner joins the tailnet as an ephemeral `tag:ci` node, reaches node-1's Incus API on `100.83.136.90:8443`, is refused on SSH, and disappears from the tailnet when the job ends | Start of phase 5 | Apply `cluster` from your workstation until it's fixed; `edge` doesn't need the tailnet |
+| 4. CloudNativePG with VectorChord | A cluster boots from an image with VectorChord, the `immich` role is superuser, and Immich's version check passes against it | Phase 9, before Authentik and Immich | Build a small image in CI: CloudNativePG's Postgres image plus VectorChord, pinned with the Immich version |
+| 5. Immich mobile sign-in | Both phone apps sign in through Authentik over mobile data | Start of phase 11, before migrating any photos | Leave password login on until it works; web sign-in is unaffected |
 
 1. **Prerequisites.** Accounts: UpCloud (prepaid, automatic top-up off), GitHub, Tailscale and a DNS provider. Also a domain, a DHCP reservation for the laptop's Wi-Fi address, virtualization enabled in the BIOS, your admin age key created and backed up, and an ntfy topic with an access token, subscribed in the ntfy app on your phone.
    - *Done when:* everything in section 13 marked "before phase 1" is answered.
-   - *Status:* all questions answered; UpCloud, Cloudflare and the admin age key exist. ntfy is set up (Supporter plan, reserved topic, tested from the workstation: a token publishes, no token gets 403). Still open: an offline copy of the age key, and UpCloud's billing settings (prepaid, top-up off, low-balance alert).
+   - *Status:* all questions answered; UpCloud, Cloudflare and the admin age key exist. ntfy is set up (Supporter plan, reserved topic, tested from the workstation: a token publishes, no token gets 403). UpCloud runs on prepaid credit with automatic top-up off; the low-balance alert becomes a Flux CronJob in phase 8. Still open: an offline copy of the age key.
 2. **Repository and CI.** devenv with secretspec, `.sops.yaml`, and the CI workflow with the secrets checks (SOPS encryption and gitleaks), plus a ruleset that protects `main`. The flake and the folder skeleton moved to later phases: Git doesn't store empty folders, and each CI check arrives with the code it checks.
    - *Done when:* CI passes on a PR that changes only docs, and fails on a PR containing an unencrypted secret.
    - *Status:* done (PRs #1–#3; test PR #2 failed both checks and was closed).
-3. **node-1.** `nix/hosts/node-1` with disko, ZFS, Wi-Fi with its passphrase from SOPS, nftables port forwarding and isolation, Incus preseeded as a one-member cluster with the labbr0 network, Tailscale as a subnet router, comin, OnFailure alerts to ntfy for comin and the Wi-Fi watchdog. The timer that alerts when UpCloud credit runs low moved to phase 4, when there's something on UpCloud, and the nftables port forwarding and isolation moved to spike 1, when there's something on `labbr0`.
+3. **node-1.** `nix/hosts/node-1` with disko, ZFS, Wi-Fi with its passphrase from SOPS, nftables port forwarding and isolation, Incus preseeded as a one-member cluster with the labbr0 network, Tailscale as a subnet router, comin, OnFailure alerts to ntfy for comin and the Wi-Fi watchdog. The alert for low UpCloud credit moved to phase 8, as a Flux CronJob, and the nftables port forwarding and isolation moved to spike 1, when there's something on `labbr0`.
    - *Done when:* node-1 is on the tailnet, `incus cluster list` shows it, and a commit changing the message of the day reaches it through comin without a push.
    - *How it was installed* (Dec 12, 2026), with no cable and no USB stick:
      1. A minimal config first: disko and ZFS, sops-nix, Wi-Fi, SSH and the power settings. Everything else comes later through comin.
@@ -393,11 +390,17 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
      5. comin is installed once with `nixos-rebuild switch --target-host`, after `main` matched the running system exactly.
    - *Bootstrapping Incus* (once, by hand on node-1, after the Incus feature is deployed): `incus storage create local zfs source=tank/incus`, then `incus cluster enable node-1`. The preseed in Nix holds only cluster-wide settings (`core.https_address`, `labbr0`, the `default` profile) and is re-applied on every switch.
    - *Status:* done (Dec 12, 2026). comin deploys `main` (login-message PR), node-1 is on the tailnet (`100.83.136.90`, key expiry off, hand-made auth key), and `incus cluster list` shows node-1 as `database-leader`, ONLINE. ntfy alerts work for failed units and comin, and the Wi-Fi watchdog passed a drill: with iwd stopped, it restarted iwd at minute 3 and reported the outage once back online.
-4. **tofu/seed.** The UpCloud balance timer on node-1 (from phase 3). The UpCloud Managed Object Storage instance, the versioned `tofu-state` bucket and its key, and the terrakube bucket where Terrakube keeps state. Local state, encrypted, committed.
+4. **tofu/seed.** The UpCloud Managed Object Storage service, the versioned `tofu-state` bucket and its key, and the `terrakube` bucket. Local state, encrypted, committed. The UpCloud balance alert moved to phase 8 as a Flux CronJob.
    - *Done when:* both buckets exist, and each key can write and read a test object.
-5. **Terrakube.** nix/features/terrakube.nix on node-1: the API, UI, registry, Dex with a GitHub login, Redis and the executor as Podman containers, plus a local Postgres. Java heaps are capped, and the executor is the standard image. State storage points at the terrakube bucket. Then apply tofu/terrakube from your workstation: the GitHub connection and workspaces for edge and cluster, each tied to its folder, with the VCS webhook enabled and a path filter on that folder. A nightly pg\_dump of Terrakube's database goes to pg-backups/terrakube/. Expose only Terrakube's webhook path through Tailscale Funnel.
-   - *Done when:* you log in over Tailscale, and a test PR gets a plan comment through the Funnel.
-6. **tofu/edge.** The Cloudflare zone (then point the nameservers at Hostinger to Cloudflare by hand), and apex and wildcard A records pointing at the static home IP with `proxied = false`; the `pg-backups` and `immich-restic` buckets, each with its own key; Tailscale ACLs, tags and auth keys. Keys stay as outputs that the cluster workspace reads. From this phase on, edge and cluster run as Terrakube workspaces.
+   - *Status:* done (Dec 16, 2026, PR #23). The service is in `europe-2`, Frankfurt, because `europe-4` refused new services. Each key wrote, read and deleted an object in its own bucket and got 403 on the other bucket, and `tofu-state` reports versioning `Enabled`. The decisions are ADR-0001 to ADR-0004. The `terrakube` bucket lost its purpose with ADR-0005 and is removed in phase 5.
+5. **OpenTofu in CI.** ([ADR-0005](decisions/0005-run-opentofu-in-github-actions.md))
+   - In `tofu/seed`, remove the `terrakube` bucket and its user.
+   - A CI age key: its recipient in `.sops.yaml` for `secrets/ci.sops.yaml`, the private key as the GitHub secret `SOPS_AGE_KEY`.
+   - `secrets/ci.sops.yaml` with the UpCloud token, the `tofu-state` key, the state passphrases, the Tailscale OAuth client and an ntfy token; later the Cloudflare token.
+   - By hand in the Tailscale admin console: `tag:ci`, its ACL (the Incus, Talos and Kubernetes API ports only) and an OAuth client that creates ephemeral nodes with that tag. `tofu/edge` takes the ACL over in phase 6.
+   - `.github/workflows/tofu.yaml`: `fmt -check` and `validate` on every root, plan on PRs with a comment, apply on merge, the `cluster` GitHub Environment with a required reviewer, a `concurrency` group per root, and the nightly drift plan to ntfy.
+   - *Done when:* spike 3 passes; a PR adding a minimal `tofu/edge` root (backend and providers only) gets a plan comment; and its merge runs apply and writes `edge`'s state to `tofu-state`.
+6. **tofu/edge.** The Cloudflare zone (then point the nameservers at Hostinger to Cloudflare by hand), and apex and wildcard A records pointing at the static home IP with `proxied = false`; the `pg-backups` and `immich-restic` buckets, each with its own key; Tailscale ACLs, tags and auth keys. Keys stay as outputs that the `cluster` root reads. `tofu/edge` imports the `tag:ci` ACL made by hand in phase 5.
    - *Done when:* `dig photos.kristianpedersen.dk` returns the home IP, and the edge outputs list a key for each bucket.
 7. **tofu/cluster.**
    - Build the Talos Image Factory schematic with the three extensions, and get the image into Incus.
@@ -408,7 +411,7 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
    - Create the `sops-age` Secret, then run `flux_bootstrap_git`.
    - Read edge's outputs and write them as Kubernetes Secrets (bucket keys, DNS token) in the namespaces whose Flux apps reference them.
    - *Done when:* both nodes are Ready, `talos-w-1` joined through the worker config, no app pod is scheduled on `talos-cp-1`, and `flux get kustomizations` shows `flux-system` reconciled.
-8. **flux/infra.** Controllers first: Cilium, cert-manager, Envoy Gateway, Longhorn, snapshot-controller, VolSync, CrowdSec, and CloudNativePG with its Barman Cloud plugin. Then configs: the LB pool and L2 policy, the ClusterIssuer, the shared Gateway, StorageClass and VolumeSnapshotClass, the CrowdSec bouncer, and the platform policies: Flux multi-tenancy lockdown, the hostname admission policy, and default-deny network policies for every app namespace. Flux Alerts, and a small CronJob that checks CloudNativePG and VolSync backup status, post failures to ntfy.
+8. **flux/infra.** Controllers first: Cilium, cert-manager, Envoy Gateway, Longhorn, snapshot-controller, VolSync, CrowdSec, and CloudNativePG with its Barman Cloud plugin. Then configs: the LB pool and L2 policy, the ClusterIssuer, the shared Gateway, StorageClass and VolumeSnapshotClass, the CrowdSec bouncer, and the platform policies: Flux multi-tenancy lockdown, the hostname admission policy, and default-deny network policies for every app namespace. Flux Alerts, a small CronJob that checks CloudNativePG and VolSync backup status, and another that checks the UpCloud balance through its API post to ntfy.
    - *Done when:* the Gateway holds 10.30.0.200, a test HTTPRoute serves a page with a valid certificate when requested from node-1, a test PVC binds and snapshots, and `cscli decisions list` works.
 9. **Open the front door.** On the router: forward 80 and 443 to node-1's reserved Wi-Fi address. Turn on NAT loopback, or add a local DNS override for the domain.
    - *Done when:* the test page loads over mobile data with a valid certificate, and an IP banned by hand with `cscli decisions add` gets a 403.
@@ -429,8 +432,8 @@ A backup counts only once it has been restored. Run every drill once after phase
 - [ ] **Protection:** scan the public URL from a mobile connection; CrowdSec bans the IP and the gateway returns 403.
 - [ ] **Spend ceiling:** the UpCloud low-balance alert fires when its threshold is temporarily raised above the current balance.
 - [ ] **Wi-Fi loss:** switch the access point off for five minutes. node-1 reconnects on its own, and every service recovers without anyone touching the laptop. (A mild version passed in phase 3: `systemctl stop iwd`; the watchdog restarted it after 3 minutes and sent the alert.)
-- [ ] **Terrakube down:** stop its containers and apply a small change to `tofu/edge` from your workstation through the break-glass path in section 6.
-- [ ] **Alerts:** break one thing per sender (a Flux Kustomization, a database backup, a comin deploy, a drift plan in Terrakube) and confirm each alert reaches your phone through ntfy.
+- [ ] **CI down:** apply a small change to `tofu/edge` from your workstation with `secretspec run`, through the break-glass path in section 6.
+- [ ] **Alerts:** break one thing per sender (a Flux Kustomization, a database backup, a comin deploy, a nightly drift plan) and confirm each alert reaches your phone through ntfy.
 
 ## 12. When node 2 arrives, and later
 
@@ -464,7 +467,7 @@ Seven questions needed answers from you before phase 1; all are answered. The ve
 - [x] The laptop: 8 threads, Wi-Fi 5 (RTL8821CE), about -61 dBm where it sits. 15 GiB of RAM usable, not 16.
 - [x] The ISP allows inbound 80 and 443. The home IP is static.
 - [x] The Google Photos export is about 50 GB.
-- [x] UpCloud zone: Frankfurt (`europe-1` for Managed Object Storage; *verify* the exact region name in phase 4).
+- [x] UpCloud zone: Frankfurt, `europe-2` for Managed Object Storage (checked in phase 4).
 - [x] Repository `KristianDamPedersen/Infrastructure` (public), tailnet `KristianDamPedersen@github`. The email addresses live in SOPS, not in this public spec.
 
 **Verify against current docs**
@@ -492,6 +495,15 @@ Checked so far (phases 2 and 3):
 - With the `inet lab` rules, `http://192.168.111.50` from another device on the LAN returned the page, and nginx logged the device's real IP. A pod in the lab could no longer reach the router but still reached the internet and DNS. The first draft of the rules forgot `established,related` and cut the lab off the internet.
 - Unplanned extra: a dead man's switch left armed rebooted node-1 at 17:40, and everything (Wi-Fi, Tailscale, comin, the Incus cluster, the running VM) came back on its own.
 
+**Phase 4: tofu/seed (Dec 16, 2026).**
+
+- Managed Object Storage regions: `europe-1` Helsinki, `europe-2` Frankfurt, `europe-3` Stockholm, `europe-4` Copenhagen, plus `apac-1` and `us-1`. Creating a service in `europe-4` failed with "Service creation is temporarily disabled in europe-4 region".
+- The UpCloud provider (v5.50) reads `UPCLOUD_TOKEN`. The service needs `configured_status = "started"` and a `network` block (`type = "public"`). Its `endpoint` attribute is a set of `domain_name`, `type` and `mode`; the public S3 endpoint is the entry with `type = "public"` and `mode = "api"`.
+- Policies are AWS IAM JSON and the `document` argument must be URL-encoded: `urlencode(jsonencode({...}))`. Keys are case-sensitive (`Version`). Resources are `arn:aws:s3:::<bucket>` and `arn:aws:s3:::<bucket>/*`. Every service has five built-in policies (`ECSS3FullAccess` and others) that cover every bucket. `aws:SourceIp` takes a single address without `/32`.
+- The provider can't turn on bucket versioning. The `hashicorp/aws` provider can, with `endpoints.s3` set to the UpCloud endpoint, `s3_use_path_style = true` and `skip_credentials_validation`, `skip_requesting_account_id`, `skip_metadata_api_check` and `skip_region_validation`.
+- Because the `aws` provider logs in with a key created in the same root, the first apply runs in two rounds: `-target` on the access keys and the user policies, then a normal apply. `-target` pulls in only what the target references, so the user policies must be targeted too. A typo in a `-target` address matches nothing and applies "No changes" without an error.
+- `tofu init` already asks for the state passphrase, because the encryption block is loaded with the configuration.
+
 Still open:
 
 - [ ] Immich: the supported PostgreSQL and VectorChord versions for the pinned release, and the steps when the database user isn't a superuser ([Immich: pre-existing Postgres](https://docs.immich.app/administration/postgres-standalone)).
@@ -502,19 +514,18 @@ Still open:
 - [ ] CrowdSec with Envoy Gateway: which bouncer to use and how it attaches (external authorization or another mechanism).
 - [ ] CloudNativePG: a supported PostgreSQL image with VectorChord, managed roles with superuser, and the Barman Cloud plugin's ObjectStore settings for UpCloud's S3 endpoint.
 - [ ] VolSync with Longhorn: the VolumeSnapshotClass settings and the restic mover's retention fields.
-- [ ] OpenTofu's s3 backend against UpCloud Object Storage: endpoint flags and native locking.
-- [ ] UpCloud: Object Storage pricing at your expected size, and what happens to services and buckets when prepaid credit runs out.
+- [ ] OpenTofu's s3 backend against UpCloud Object Storage: endpoint flags and native locking (`use_lockfile`). UpCloud supports the conditional write (`If-None-Match: *`) the lock file needs.
+- [ ] UpCloud: Object Storage pricing at your expected size (billed hourly in 250 GiB blocks, at least one block; the price wasn't found in the docs), and what happens to services and buckets when prepaid credit runs out.
 - [x] comin: `services.comin.remotes = [{ name; url; branches.main.name; }]`; the poll interval is `remotes.*.poller.period` (default 60 s). comin builds `nixosConfigurations.<networking.hostName>` (override with `services.comin.hostname`). `main` is deployed with `switch`; a `testing-<hostname>` branch is deployed with `test`, so a reboot returns to `main`. comin refuses `main` if it isn't a fast-forward. A public repo needs no deploy key.
 - [x] comin hooks: a failed deployment doesn't fail the `comin` unit, so `OnFailure` can't catch it. `services.comin.postBuildCommand` and `postDeploymentCommand` run a script with `COMIN_PHASE`, `COMIN_STATUS` (`failed` on failure), `COMIN_GIT_SHA`, `COMIN_HOSTNAME` and `COMIN_ERROR_MSG`. When a commit builds to the system already running, comin skips the deployment.
 - [x] Incus on NixOS: the module refuses iptables (`networking.nftables.enable = true` is required). `virtualisation.incus.preseed` is re-applied by `incus-preseed.service` on every switch and merges into existing entities. Clustering needs a specific `core.https_address`, not a wildcard; `net.ipv4.ip_nonlocal_bind = 1` lets Incus bind the tailnet IP before `tailscale0` is up. After `incus cluster enable`, a preseed that sets a storage pool's `source` fails with "Config key "source" is cluster member specific", so the pool stays out of the preseed. Networks (`ipv4.address`, `ipv4.nat`) and profiles re-apply fine on the cluster.
 - [x] ntfy.sh: reserved (private) topics need a paid plan; without one, anyone who knows a topic name can read and write it. Publishing with `Authorization: Bearer tk_…` works, and an unauthenticated publish to the reserved topic gets 403.
 - [x] Tailscale: tags can be set on an existing device, so phase 6 should tag node-1 rather than re-register it, which could change its IP and with it the Incus cluster address (*verify* in phase 6). The IP can also be set by hand in the admin console.
 - [ ] Incus networking: fixed DHCP leases (`ipv4.address`) through the OpenTofu provider. (By hand it works, and the NixOS rules live alongside Incus's: spike 1.)
-- [ ] Terrakube on NixOS: running its containers through `virtualisation.oci-containers`, OpenTofu engine selection per workspace, and S3-compatible state storage on UpCloud.
 - [ ] Authentik: Helm chart values for an external Postgres, blueprint format for users and OIDC applications, and Immich's OAuth settings.
-- [ ] Tailscale Funnel: serving only Terrakube's webhook path (path mapping in `tailscale serve`), and the exact webhook URL Terrakube registers with GitHub.
-- [ ] Terrakube: scheduled plan-only runs per workspace, and reading another workspace's outputs from inside a run.
 - [ ] Flux multi-tenancy: the controller flags for cross-namespace refs and default service accounts, and cosign `verify` on `OCIRepository` for keyless GitHub Actions signatures.
 - [ ] Envoy Gateway `SecurityPolicy` with Authentik as the OIDC provider for apps without their own login.
-- [ ] ntfy as a target for Flux's notification-controller (native provider or generic webhook), and from Terrakube templates.
-- [ ] Terrakube's OpenTofu provider: resources for the organization, VCS connection, workspaces, webhooks and templates.
+- [ ] ntfy as a target for Flux's notification-controller (native provider or generic webhook).
+- [ ] Tailscale's GitHub Action: an OAuth client with `tag:ci` creating ephemeral nodes, and how fast the node leaves the tailnet after the job.
+- [ ] GitHub Actions for OpenTofu: posting and updating a plan comment, required reviewers on an Environment for a public repository, and `pull_request` from forks getting no secrets.
+- [ ] OpenTofu state encryption with `terraform_remote_state`: how `cluster` decrypts `edge`'s state.
