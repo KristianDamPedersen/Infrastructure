@@ -35,3 +35,23 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - run: nix flake check
       - run: nix build .#nixosConfigurations.node-1.config.system.build.toplevel
+
+  tofu:
+    runs-on: ubuntu-latest
+    env:
+       # validate loads the encryption block, which needs a value. It never decrypts anything, so a dummy is safe
+      TF_VAR_state_passphrase: ci-validate-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.11 # the same version devenv uses
+
+      - run: tofu fmt -check -recursive tofu/
+        run: |
+          for dir in tofu/*/; do
+            echo "::group::$dir"
+            tofu -chdir="$dir" init -backend=false -input=false
+            tofu -chdir="$dir" validate
+            echo "::endgroup::"
+          done
