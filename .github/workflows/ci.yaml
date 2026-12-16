@@ -48,6 +48,8 @@ jobs:
           tofu_version: 1.13.11 # the same version devenv uses
 
       - run: tofu fmt -check -recursive tofu/
+      
+      - name: Validate every root
         run: |
           for dir in tofu/*/; do
             echo "::group::$dir"
