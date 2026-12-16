@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 16, 2026
 
-**Status (Dec 16, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spike 1 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Next is spike 2, then phase 5. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
+**Status (Dec 16, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spikes 1 and 2 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Next is phase 5. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -369,7 +369,7 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
 | Spike | Proves | Run it | If it fails |
 | --- | --- | --- | --- |
 | 1. Routed lab network | A throwaway Talos VM on `labbr0` gets its fixed lease, Cilium announces a LoadBalancer IP there, and node-1's DNAT reaches a test page from another device on the home LAN | Right after phase 3, before any OpenTofu code. Built by hand together; afterwards a short bullet summary of the steps goes in section 13, not a maintained runbook. **Passed** Dec 12, 2026 | Route the LB pool from node-1 to the worker's IP instead of L2 announcements, or DNAT to a NodePort |
-| 2. Memory budget | Both Talos VMs fit within the limits in section 3, with about 3 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11 | Lower Immich ML and Authentik limits first, and turn on zram earlier |
+| 2. Memory budget | Both Talos VMs fit within the limits in section 3, with about 3 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11. **Passed** Dec 16, 2026 (about 3 GiB to spare) | Lower Immich ML and Authentik limits first, and turn on zram earlier |
 | 3. CI on the tailnet | A GitHub-hosted runner joins the tailnet as an ephemeral `tag:ci` node, reaches node-1's Incus API on `100.83.136.90:8443`, is refused on SSH, and disappears from the tailnet when the job ends | Start of phase 5 | Apply `cluster` from your workstation until it's fixed; `edge` doesn't need the tailnet |
 | 4. CloudNativePG with VectorChord | A cluster boots from an image with VectorChord, the `immich` role is superuser, and Immich's version check passes against it | Phase 9, before Authentik and Immich | Build a small image in CI: CloudNativePG's Postgres image plus VectorChord, pinned with the Immich version |
 | 5. Immich mobile sign-in | Both phone apps sign in through Authentik over mobile data | Start of phase 11, before migrating any photos | Leave password login on until it works; web sign-in is unaffected |
@@ -503,6 +503,15 @@ Checked so far (phases 2 and 3):
 - The provider can't turn on bucket versioning. The `hashicorp/aws` provider can, with `endpoints.s3` set to the UpCloud endpoint, `s3_use_path_style = true` and `skip_credentials_validation`, `skip_requesting_account_id`, `skip_metadata_api_check` and `skip_region_validation`.
 - Because the `aws` provider logs in with a key created in the same root, the first apply runs in two rounds: `-target` on the access keys and the user policies, then a normal apply. `-target` pulls in only what the target references, so the user policies must be targeted too. A typo in a `-target` address matches nothing and applies "No changes" without an error.
 - `tofu init` already asks for the state passphrase, because the encryption block is loaded with the configuration.
+
+**Spike 2: memory budget (passed, Dec 16, 2026).** Run on node-1 with the same tools as spike 1, then deleted.
+
+- `talos-cp-1` (2 vCPU, 2 GiB, 10.30.0.10) and `talos-w-1` (4 vCPU, 8.5 GiB, 10.30.0.11) at their planned sizes, Talos v1.14.6 from the GitHub release ISO to match nixpkgs' `talosctl`, no kube-proxy, no flannel, and Cilium 1.20.5 with spike 1's values. Both nodes were Ready about a minute after Cilium was installed.
+- A pod on the worker held 7 GiB, so every page of both VMs was in use. QEMU keeps guest memory once touched (no ballooning), and the guests' page cache gets there on its own over time, so this is the steady state to plan for.
+- node-1, in MiB: available 9,502 with both VMs idle, **3,372** with the worker filled. QEMU held 2,056 for the control plane and 8,678 for the worker. The ZFS ARC was at 77 of its 512 cap, and zram swap stayed unused. With the ARC full, about 2.9 GiB remains.
+- Inside the guests: the control plane sees 1,816 of its 2,048 MiB; Talos, etcd, the control plane and Cilium use 1,035, leaving 552, enough for Flux's 0.3 GB. The worker sees 8,347 MiB; Talos, kubelet and Cilium use 692 at idle (budget 0.9), leaving about 7.6 GiB for the 7.0 GB of app limits.
+- Talos 1.14 enforces Pod Security `baseline` and warns at `restricted`, so namespaces like `longhorn-system` need the `privileged` label (section 8).
+- After deleting the VMs, node-1 returned to 1.2 GB used.
 
 Still open:
 
