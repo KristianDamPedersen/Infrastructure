@@ -42,5 +42,5 @@ resource "upcloud_managed_object_storage_user_access_key" "bucket" {
 
   service_uuid = upcloud_managed_object_storage.this.id
   username     = upcloud_managed_object_storage_user.bucket[each.key].username
-  status       = "Active"
+  status       = "Active""
 }
