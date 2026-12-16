@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 12, 2026
 
-**Status (Dec 12, 2026):** phase 1 mostly done (offline copy of the age key and UpCloud billing settings are still open). Phases 2 and 3 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog. Next is spike 1. Section 13 holds every *verify* outcome so far.
+**Status (Dec 12, 2026):** phase 1 mostly done (offline copy of the age key and UpCloud billing settings are still open). Phases 2 and 3 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog. Spike 1 passed; next is spike 2, then phase 4. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -249,12 +249,12 @@ Both laptops connect over Wi-Fi only, so the VMs can't join the home LAN directl
 
 The Incus bridge exists only inside the host, so Cilium's L2 announcements work normally there, and the Wi-Fi link never sees a VM's MAC address. Incus's DHCP gives each VM its fixed address from first boot, which also covers Talos maintenance mode.
 
-**nftables on node-1.** The NixOS firewall runs on nftables (`networking.nftables.enable`, which the Incus module requires). It opens 22 and Tailscale's 41641 everywhere, the Incus API (8443) only on `tailscale0`, and only DHCP and DNS (UDP 53 and 67, TCP 53) on `labbr0`, so lab VMs can't reach the host's SSH. The rules below are added with spike 1:
+**nftables on node-1.** The NixOS firewall runs on nftables (`networking.nftables.enable`, which the Incus module requires). It opens 22 and Tailscale's 41641 everywhere, the Incus API (8443) only on `tailscale0`, and only DHCP and DNS (UDP 53 and 67, TCP 53) on `labbr0`, so lab VMs can't reach the host's SSH. The rules below live in their own table, `inet lab`, in `nix/hosts/node-1/lab-network.nix`, tested in spike 1:
 
 - Port forward: TCP 80 and 443 arriving on the Wi-Fi interface are DNATed to 10.30.0.200. Don't SNAT this traffic. The VMs route through the host, so replies come back the same way and CrowdSec sees real client IPs.
 - Outbound: lab traffic to the internet is masqueraded by Incus (`ipv4.nat`). Make sure that masquerade doesn't also catch the forwarded traffic.
-- Isolation: drop new connections from `labbr0` to 192.168.111.0/24. From the home LAN, only the forwarded 80 and 443 reach the lab.
-- Incus writes its own nftables rules for `labbr0`. Keep the NixOS rules in a separate table so the two don't collide (*verify* in spike 1). Tailscale still uses the iptables-nft interface, so its `ts-input` and `ts-forward` chains show up in the `ip filter` table.
+- Isolation: drop new connections from `labbr0` to 192.168.111.0/24. From the home LAN, only the forwarded 80 and 443 reach the lab. Accept `ct state established,related` from `wlan0` to `labbr0` before the drop, or the replies to the lab's own (masqueraded) internet traffic are dropped too.
+- Incus writes its own nftables rules for `labbr0`. The NixOS rules sit in a separate table, and NixOS's `flushRuleset` is off, so a reload only replaces NixOS's own tables (checked in spike 1). Tailscale still uses the iptables-nft interface, so its `ts-input` and `ts-forward` chains show up in the `ip filter` table.
 
 **Wi-Fi on the hosts**
 
@@ -370,7 +370,7 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
 
 | Spike | Proves | Run it | If it fails |
 | --- | --- | --- | --- |
-| 1. Routed lab network | A throwaway Talos VM on `labbr0` gets its fixed lease, Cilium announces a LoadBalancer IP there, and node-1's DNAT reaches a test page from another device on the home LAN | Right after phase 3, before any OpenTofu code. Built by hand together; afterwards a short bullet summary of the steps goes in section 13, not a maintained runbook | Route the LB pool from node-1 to the worker's IP instead of L2 announcements, or DNAT to a NodePort |
+| 1. Routed lab network | A throwaway Talos VM on `labbr0` gets its fixed lease, Cilium announces a LoadBalancer IP there, and node-1's DNAT reaches a test page from another device on the home LAN | Right after phase 3, before any OpenTofu code. Built by hand together; afterwards a short bullet summary of the steps goes in section 13, not a maintained runbook. **Passed** Dec 12, 2026 | Route the LB pool from node-1 to the worker's IP instead of L2 announcements, or DNAT to a NodePort |
 | 2. Memory budget | Both Talos VMs and Terrakube fit within the limits in section 3, now with about 1 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11 | Lower Immich ML and Authentik limits first, turn on zram earlier, and stop Terrakube's executor between runs |
 | 3. Terrakube on NixOS | Every container runs through `oci-containers`, Dex login works over Tailscale, and a run plans against state in UpCloud | Start of phase 5 | Apply `edge` and `cluster` from your workstation with the `s3` backend until it's fixed; nothing else depends on Terrakube |
 | 4. Funnel webhook | Only the webhook path is public, GitHub's signed delivery reaches Terrakube, and a plan comment appears on a test PR | Phase 5 | Scheduled plan runs instead of webhooks, giving up plans on PRs |
@@ -482,6 +482,16 @@ Checked so far (phases 2 and 3):
 - [x] comin (below).
 - [x] GitHub rulesets: a required status check is chosen by job name and app (GitHub Actions, integration id 15368); it only shows up in the UI after it has run once.
 
+**Spike 1: routed lab network (passed, Dec 12, 2026).** Built by hand on node-1 with `talosctl`, `kubectl` and `helm` from `nix shell`, then deleted.
+
+- VM: `incus init talos-spike --empty --vm -c limits.cpu=2 -c limits.memory=3GiB -c security.secureboot=false`, then override the profile's devices: `eth0 ipv4.address=10.30.0.10` (fixed lease, worked from first boot, also in maintenance mode) and `root size=20GiB`. The Talos `metal-amd64.iso` is attached as a disk with `boot.priority=10` and the root disk with `boot.priority=20`: the empty disk falls through to the ISO, and after the install the VM boots from disk without ejecting anything.
+- Talos is now v1.14.x with Kubernetes v1.37, and its machine config is multi-document. The old `cluster.network.cni.name: none` and `cluster.proxy.disabled` fields conflict with the new documents. No CNI: delete `KubeFlannelCNIConfig` (`$patch: delete`). No kube-proxy: keep `KubeProxyConfig` with `enabled: false` (removing the document re-enables the default). Scheduling apps on a control plane: drop the taint from `KubeNodeConfig`. kube-proxy is only deployed at bootstrap, so turning it off later also needs `kubectl -n kube-system delete ds kube-proxy`. `talosctl validate --config controlplane.yaml --mode metal` catches mistakes before applying.
+- `UnattendedInstallConfig` makes Talos install as soon as the config is applied. `talosctl gen config` picks the installer image from the client's version (nixpkgs' `talosctl` was 1.14.6, the ISO 1.14.8), so phase 7 pins one Talos version for both. The node stays in stage `booting` until `talosctl bootstrap`, which is expected.
+- Cilium 1.20.5 with the values from Talos's Cilium guide (`ipam.mode=kubernetes`, `kubeProxyReplacement=true`, KubePrism at `localhost:7445`, the listed capabilities, `cgroup.autoMount.enabled=false`, `cgroup.hostRoot=/sys/fs/cgroup`) plus `l2announcements.enabled=true` and `externalIPs.enabled=true`. Set `operator.replicas=1` while there's one node. `CiliumLoadBalancerIPPool` is `cilium.io/v2`; `CiliumL2AnnouncementPolicy` is still `cilium.io/v2alpha1`. The VM's interface is `enp5s0`.
+- A `LoadBalancer` service with `lbipam.cilium.io/ips: 10.30.0.200` got that IP, node-1 learned it at the VM's MAC on `labbr0`, and the page answered from node-1.
+- With the `inet lab` rules, `http://192.168.111.50` from another device on the LAN returned the page, and nginx logged the device's real IP. A pod in the lab could no longer reach the router but still reached the internet and DNS. The first draft of the rules forgot `established,related` and cut the lab off the internet.
+- Unplanned extra: a dead man's switch left armed rebooted node-1 at 17:40, and everything (Wi-Fi, Tailscale, comin, the Incus cluster, the running VM) came back on its own.
+
 Still open:
 
 - [ ] Immich: the supported PostgreSQL and VectorChord versions for the pinned release, and the steps when the database user isn't a superuser ([Immich: pre-existing Postgres](https://docs.immich.app/administration/postgres-standalone)).
@@ -499,7 +509,7 @@ Still open:
 - [x] Incus on NixOS: the module refuses iptables (`networking.nftables.enable = true` is required). `virtualisation.incus.preseed` is re-applied by `incus-preseed.service` on every switch and merges into existing entities. Clustering needs a specific `core.https_address`, not a wildcard; `net.ipv4.ip_nonlocal_bind = 1` lets Incus bind the tailnet IP before `tailscale0` is up. After `incus cluster enable`, a preseed that sets a storage pool's `source` fails with "Config key "source" is cluster member specific", so the pool stays out of the preseed. Networks (`ipv4.address`, `ipv4.nat`) and profiles re-apply fine on the cluster.
 - [x] ntfy.sh: reserved (private) topics need a paid plan; without one, anyone who knows a topic name can read and write it. Publishing with `Authorization: Bearer tk_…` works, and an unauthenticated publish to the reserved topic gets 403.
 - [x] Tailscale: tags can be set on an existing device, so phase 6 should tag node-1 rather than re-register it, which could change its IP and with it the Incus cluster address (*verify* in phase 6). The IP can also be set by hand in the admin console.
-- [ ] Incus networking: fixed DHCP leases (`ipv4.address`) through the OpenTofu provider, and NixOS nftables rules living alongside the rules Incus writes for `labbr0` (spike 1).
+- [ ] Incus networking: fixed DHCP leases (`ipv4.address`) through the OpenTofu provider. (By hand it works, and the NixOS rules live alongside Incus's: spike 1.)
 - [ ] Terrakube on NixOS: running its containers through `virtualisation.oci-containers`, OpenTofu engine selection per workspace, and S3-compatible state storage on UpCloud.
 - [ ] Authentik: Helm chart values for an external Postgres, blueprint format for users and OIDC applications, and Immich's OAuth settings.
 - [ ] Tailscale Funnel: serving only Terrakube's webhook path (path mapping in `tailscale serve`), and the exact webhook URL Terrakube registers with GitHub.
