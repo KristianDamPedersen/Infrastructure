@@ -44,3 +44,27 @@ truth for decisions.
   raise it with the owner instead of quietly swapping tools.
 - Never put plain-text secrets in the repo. Secrets go in `*.sops.yaml` files
   encrypted with age.
+
+## Architecture decision records
+
+Write an ADR for each architecturally significant decision: one that shapes
+structure, quality attributes, dependencies or interfaces, or is hard to
+reverse. Write it in the PR that makes the decision. Smaller choices get a row
+in the spec's decision log only.
+
+- Path: `docs/decisions/NNNN-short-noun-phrase.md`, numbered in sequence;
+  numbers are never reused.
+- Format (MADR core): front matter with `status` and `date`, then
+  *Context and Problem Statement*, *Considered Options*, *Decision Outcome*
+  with its reason, and *Consequences* split into *Good* and *Bad*.
+- Self-contained: a future reader understands it from the file alone. Describe
+  the system and its constraints, never the conversation or session that led
+  to the decision.
+- Context states facts, value-neutral. Arguments belong in the options and the
+  outcome.
+- One decision per ADR, one or two pages, full sentences in the active voice.
+- List every consequence, the costs as plainly as the benefits.
+- Accepted ADRs are immutable. To change a decision, write a new ADR, set the
+  old one's status to `superseded by ADR-NNNN`, and link both ways.
+- The spec's decision log stays the index: its row for the decision links to
+  the ADR.
