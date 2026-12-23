@@ -2,7 +2,6 @@
 locals {
   bucket_users = {
     tofu-state = upcloud_managed_object_storage_bucket.tofu_state.name
-    terrakube  = upcloud_managed_object_storage_bucket.terrakube.name
   }
 }
 
