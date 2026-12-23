@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 16, 2026
 
-**Status (Dec 16, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spikes 1 and 2 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Next is phase 5. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
+**Status (Dec 23, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spikes 1, 2 and 3 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Phase 5 is in progress: the CI age key and `secrets/ci.sops.yaml` exist, and next is the OpenTofu workflow with a minimal `tofu/edge` root. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -53,6 +53,7 @@ Each row is settled unless section 13 reopens it. Rows with an architecture deci
 | Machine learning | Immich ML on CPU in phase 1 | Passing a laptop's discrete GPU into a VM is fragile | GTX 1050 passthrough (later, section 12) |
 | Host networking | Wi-Fi only, with iwd joining the network and systemd-networkd doing DHCP. The interface keeps iwd's name `wlan0` (section 13). Each host routes for its VMs on a private Incus network (labbr0) with NAT out, and nftables DNATs 80 and 443 to the Gateway | A Wi-Fi client can't bridge other MAC addresses, and no wired connection is available | Bridging the VMs onto the LAN; a lab VLAN on the router (both need Ethernet) |
 | OpenTofu runs | GitHub Actions on GitHub-hosted runners: plan on PRs from this repository, apply on merge, and `cluster` applies only after approval in a GitHub Environment. Jobs that need the lab join the tailnet as ephemeral `tag:ci` nodes limited to the API ports. One age key, the only GitHub secret, decrypts `secrets/ci.sops.yaml`. `seed` stays on the workstation ([ADR-0005](decisions/0005-run-opentofu-in-github-actions.md)) | No service on a host with about 1 GB to spare; `edge` still runs when node-1 is down | Terrakube on node-1 (2 GB and seven containers); Atlantis on node-1; a self-hosted runner (GitHub advises against them on public repositories); workstation runs |
+| Tailscale login from CI | Workload identity federation: a Tailscale trust credential exchanges the job's GitHub OIDC token for an ephemeral `tag:ci` node. Its client ID and audience are repository variables, not secrets | No Tailscale secret to store or rotate, and the age key stays the only GitHub secret | An OAuth client secret in `secrets/ci.sops.yaml` |
 | Identity | Authentik in the cluster, deployed by Flux, its database in its own CloudNativePG cluster; apps sign in over OIDC, configured by Authentik blueprints in Git. The owner signs in with an Authentik account; the second user signs in with Google through an Authentik OAuth source whose enrollment is limited to an allowlist | Single sign-on for both users from the start; no Redis needed since Authentik 2025.10 | Authelia (lighter, but fewer protocols); local accounts per app; open Google enrollment (any Google account could sign up) |
 | App delivery | Own projects are tenants: signed OCI charts from their own repos, pulled by semver range, inside a namespace, quota and network policy defined here. Third-party apps stay platform-managed under flux/apps/ | App configuration lives with the app; the platform keeps control of exposure, access and resources | App configuration copied into this repo; exact pins bumped by Renovate (more review, more noise) |
 | Alerts | ntfy.sh Supporter plan ($5/month, see README) for a reserved topic only your account can use, plus access tokens. Senders: Flux Alerts, a backup-status CronJob, an UpCloud balance CronJob, the nightly OpenTofu drift plan in GitHub Actions, and on node-1 the `ntfy-send` script used by `notify@` OnFailure units, comin's build and deployment hooks and the Wi-Fi watchdog | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
@@ -191,7 +192,7 @@ Every secret is encrypted with SOPS and age. Each one is created by exactly one 
 | Object storage keys (tofu-state, pg-backups, immich-restic) | `tofu/seed`, `tofu/edge` | The `tofu-state` key in SOPS for your workstation and CI; app keys as Kubernetes Secrets written by the `cluster` root | OpenTofu backends, CloudNativePG, VolSync |
 | State passphrases for `edge` and `cluster` | You, once | secretspec and `secrets/ci.sops.yaml`, with a copy in 1Password | OpenTofu state encryption |
 | CI age key | You, once | The GitHub Actions secret `SOPS_AGE_KEY`; its recipient in `.sops.yaml` | The OpenTofu workflow |
-| Tailscale OAuth client for CI (`tag:ci`, ephemeral nodes) | You, by hand in the admin console; `tofu/edge` owns the ACL from phase 6 | `secrets/ci.sops.yaml` | The OpenTofu workflow's `cluster` jobs |
+| Tailscale trust credential for CI (workload identity federation, `tag:ci`, ephemeral nodes) | You, by hand in the admin console; `tofu/edge` owns the ACL from phase 6 | Not a secret: the client ID and audience are the repository variables `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` | The OpenTofu workflow's `cluster` jobs |
 | Tailscale OAuth client for tagged devices | `tofu/edge` | SOPS in `nix/secrets/` | node-1 |
 | Tailscale auth key (temporary, until phase 6) | You, by hand in the admin console | `nix/secrets/node-1.sops.yaml` | node-1 |
 | Flux age key | You, once | SOPS for the admin key; `tofu/cluster` creates the `sops-age` Secret | kustomize-controller |
@@ -370,7 +371,7 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
 | --- | --- | --- | --- |
 | 1. Routed lab network | A throwaway Talos VM on `labbr0` gets its fixed lease, Cilium announces a LoadBalancer IP there, and node-1's DNAT reaches a test page from another device on the home LAN | Right after phase 3, before any OpenTofu code. Built by hand together; afterwards a short bullet summary of the steps goes in section 13, not a maintained runbook. **Passed** Dec 12, 2026 | Route the LB pool from node-1 to the worker's IP instead of L2 announcements, or DNAT to a NodePort |
 | 2. Memory budget | Both Talos VMs fit within the limits in section 3, with about 3 GB of real headroom | After spike 1, a baseline at the end of phase 9, and the real measurement after phase 11. **Passed** Dec 16, 2026 (about 3 GiB to spare) | Lower Immich ML and Authentik limits first, and turn on zram earlier |
-| 3. CI on the tailnet | A GitHub-hosted runner joins the tailnet as an ephemeral `tag:ci` node, reaches node-1's Incus API on `100.83.136.90:8443`, is refused on SSH, and disappears from the tailnet when the job ends | Start of phase 5 | Apply `cluster` from your workstation until it's fixed; `edge` doesn't need the tailnet |
+| 3. CI on the tailnet | A GitHub-hosted runner joins the tailnet as an ephemeral `tag:ci` node, reaches node-1's Incus API on `100.83.136.90:8443`, is refused on SSH, and disappears from the tailnet when the job ends | Start of phase 5. **Passed** Dec 23, 2026 | Apply `cluster` from your workstation until it's fixed; `edge` doesn't need the tailnet |
 | 4. CloudNativePG with VectorChord | A cluster boots from an image with VectorChord, the `immich` role is superuser, and Immich's version check passes against it | Phase 9, before Authentik and Immich | Build a small image in CI: CloudNativePG's Postgres image plus VectorChord, pinned with the Immich version |
 | 5. Immich mobile sign-in | Both phone apps sign in through Authentik over mobile data | Start of phase 11, before migrating any photos | Leave password login on until it works; web sign-in is unaffected |
 
@@ -396,11 +397,11 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
 5. **OpenTofu in CI.** ([ADR-0005](decisions/0005-run-opentofu-in-github-actions.md))
    - In `tofu/seed`, remove the `terrakube` bucket and its user.
    - A CI age key: its recipient in `.sops.yaml` for `secrets/ci.sops.yaml`, the private key as the GitHub secret `SOPS_AGE_KEY`.
-   - `secrets/ci.sops.yaml` with the UpCloud token, the `tofu-state` key, the state passphrases, the Tailscale OAuth client and an ntfy token; later the Cloudflare token.
-   - By hand in the Tailscale admin console: `tag:ci`, its ACL (the Incus, Talos and Kubernetes API ports only) and an OAuth client that creates ephemeral nodes with that tag. `tofu/edge` takes the ACL over in phase 6.
+   - `secrets/ci.sops.yaml` with the UpCloud token, the `tofu-state` key, the state passphrases and an ntfy token; later the Cloudflare token.
+   - By hand in the Tailscale admin console: `tag:ci`, its ACL (the Incus, Talos and Kubernetes API ports only) and a workload identity federation credential that creates ephemeral nodes with that tag. `tofu/edge` takes the ACL over in phase 6.
    - `.github/workflows/tofu.yaml`: `fmt -check` and `validate` on every root, plan on PRs with a comment, apply on merge, the `cluster` GitHub Environment with a required reviewer, a `concurrency` group per root, and the nightly drift plan to ntfy.
    - *Done when:* spike 3 passes; a PR adding a minimal `tofu/edge` root (backend and providers only) gets a plan comment; and its merge runs apply and writes `edge`'s state to `tofu-state`.
-6. **tofu/edge.** The Cloudflare zone (then point the nameservers at Hostinger to Cloudflare by hand), and apex and wildcard A records pointing at the static home IP with `proxied = false`; the `pg-backups` and `immich-restic` buckets, each with its own key; Tailscale ACLs, tags and auth keys. Keys stay as outputs that the `cluster` root reads. `tofu/edge` imports the `tag:ci` ACL made by hand in phase 5.
+6. **tofu/edge.** The Cloudflare zone (then point the nameservers at Hostinger to Cloudflare by hand), and apex and wildcard A records pointing at the static home IP with `proxied = false`; the `pg-backups` and `immich-restic` buckets, each with its own key; Tailscale ACLs, tags and auth keys. Keys stay as outputs that the `cluster` root reads. `tofu/edge` imports the `tag:ci` ACL made by hand in phase 5 and tightens the policy ([#28](https://github.com/KristianDamPedersen/Infrastructure/issues/28)).
    - *Done when:* `dig photos.kristianpedersen.dk` returns the home IP, and the edge outputs list a key for each bucket.
 7. **tofu/cluster.**
    - Build the Talos Image Factory schematic with the three extensions, and get the image into Incus.
@@ -513,6 +514,15 @@ Checked so far (phases 2 and 3):
 - Talos 1.14 enforces Pod Security `baseline` and warns at `restricted`, so namespaces like `longhorn-system` need the `privileged` label (section 8).
 - After deleting the VMs, node-1 returned to 1.2 GB used.
 
+**Spike 3: CI on the tailnet (passed, Dec 23, 2026).** A throwaway workflow on a branch, then deleted.
+
+- The runner joins with `tailscale/github-action@v4` through workload identity federation instead of an OAuth client: a trust credential (OpenID Connect, GitHub Actions issuer, scope `auth_keys`, tag `tag:ci`) exchanges GitHub's OIDC token. The job needs `permissions: id-token: write`. The client ID and audience aren't secret and live in the repository variables `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE`, so no Tailscale credential goes in `secrets/ci.sops.yaml`.
+- GitHub sends `sub` with numeric IDs: `repo:KristianDamPedersen@83007788/Infrastructure@1492724618:ref:refs/heads/<branch>`. The plain `repo:KristianDamPedersen/Infrastructure:*` pattern is refused with 403; the credential's subject must use the ID form, which also survives renames.
+- The policy replaces the catch-all grant with an explicit source list that leaves out `tag:ci`, and grants `tag:ci` only `tcp:8443` on node-1. Its `tests` block asserts 8443 accepted and 22 denied for `tag:ci`, and SSH and 8443 still accepted for the owner.
+- From the runner, `/1.0` on `100.83.136.90:8443` answered `untrusted`, and TCP 22 timed out. The action logged out of Tailscale in its post step, as the job ended.
+- `secrets/ci.sops.yaml` decrypted in CI with `SOPS_AGE_KEY` and `nix run nixpkgs#sops`.
+- Still to do: tighten the credential's subject and the policy ([#28](https://github.com/KristianDamPedersen/Infrastructure/issues/28)).
+
 Still open:
 
 - [ ] Immich: the supported PostgreSQL and VectorChord versions for the pinned release, and the steps when the database user isn't a superuser ([Immich: pre-existing Postgres](https://docs.immich.app/administration/postgres-standalone)).
@@ -535,6 +545,6 @@ Still open:
 - [ ] Flux multi-tenancy: the controller flags for cross-namespace refs and default service accounts, and cosign `verify` on `OCIRepository` for keyless GitHub Actions signatures.
 - [ ] Envoy Gateway `SecurityPolicy` with Authentik as the OIDC provider for apps without their own login.
 - [ ] ntfy as a target for Flux's notification-controller (native provider or generic webhook).
-- [ ] Tailscale's GitHub Action: an OAuth client with `tag:ci` creating ephemeral nodes, and how fast the node leaves the tailnet after the job.
+- [x] Tailscale's GitHub Action: workload identity federation with `tag:ci` creates ephemeral nodes, and the action logs out when the job ends (spike 3).
 - [ ] GitHub Actions for OpenTofu: posting and updating a plan comment, required reviewers on an Environment for a public repository, and `pull_request` from forks getting no secrets.
 - [ ] OpenTofu state encryption with `terraform_remote_state`: how `cluster` decrypts `edge`'s state.
