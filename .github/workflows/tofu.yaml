@@ -52,6 +52,7 @@ jobs:
           load TF_VAR_state_passphrase edge-state-passphrase
           load NTFY_TOPIC ntfy-topic
           load NTFY_TOKEN ntfy-token
+          load CLOUDFLARE_API_TOKEN cloudflare-api-token
           rm "$RUNNER_TEMP/ci.yaml"
 
       - run: tofu init -input=false
