@@ -4,6 +4,16 @@ locals {
   tag_node = "tag:node"
 }
 
+data "tailscale_device" "node_1" {
+  hostname = "node-1"
+}
+
+# Tagged devices belong to the tailnet rather than a user, and their key never expire.
+resource "tailscale_device_tags" "node_1" {
+  device_id = data.tailscale_device.node_1.node_id
+  tags      = [local.tag_node]
+}
+
 # The tailnet policy. Edit it here, never in the admin console:
 # A console edit is reverted by the next apply.
 resource "tailscale_acl" "this" {
