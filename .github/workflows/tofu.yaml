@@ -12,6 +12,7 @@ on:
 permissions:
   contents: read
   pull-requests: write # To add a plan comment
+  id-token: write # Tailscale provider: workload identity federation
 
 # One run per root at a time + no cancelling
 concurrency:
@@ -29,6 +30,8 @@ jobs:
     
     env:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TAILSCALE_OAUTH_CLIENT_ID: ${{ vars.TS_TOFU_CLIENT_ID }}
+      TAILSCALE_AUDIENCE: ${{ vars.TS_TOFU_AUDIENCE }}
 
     steps:
       - uses: actions/checkout@v4

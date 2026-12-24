@@ -10,6 +10,10 @@ terraform {
       source  = "UpCloudLtd/upcloud"
       version = "~> 5.0"
     }
+    tailscale = {
+      source  = "tailscale/tailscale"
+      version = "~> 0.30"
+    }
   }
 
   # State lives in the tofu-state bucket on UpCloud.
