@@ -13,9 +13,9 @@ resource "tailscale_acl" "this" {
     }
 
     grants = [
-      # Your own devices reach everything including the lab network behind the nodes.
+      # Only the owner reaches everything.
       {
-        src = ["autogroup:member"]
+        src = ["kristiandampedersen@github"]
         dst = ["*"]
         ip  = ["*"]
       },
