@@ -10,7 +10,8 @@
       services.tailscale = {
         enable = true;
 
-        # Only used on first login, replaced by OAuth at once.
+        # Only read when node-1 registers from scratch (a reinstall). Once registered,
+        # tailscaled keeps its own node key, and tagged nodes never expire.
         authKeyFile = config.sops.secrets.tailscale-auth-key.path;
 
         # Opens UDP 41641 so peers connect directly instead of via a relay.
