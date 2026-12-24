@@ -45,6 +45,49 @@ truth for decisions.
 - Never put plain-text secrets in the repo. Secrets go in `*.sops.yaml` files
   encrypted with age.
 
+## Issues
+
+Issues hold the work that isn't in the spec. **While the spec is still being
+implemented**, its phases stay the plan and work on them continues as before.
+File ideas, bugs and improvements as issues now. Features and the
+one-feature limit start once the spec retires.
+
+Every issue has one issue type:
+
+- **Idea**: a title and one line of context. Add a revisit trigger when one
+  fits ("Revisit when Talos ships X").
+- **Feature**: an idea that has been broken down. Promote the idea in place:
+  change its type to Feature and rewrite the body with these sections:
+  - *Problem*: why it matters.
+  - *Scope*: what is in and what is out.
+  - *Done when*: criteria that can be checked.
+  - *Decision*: whether it needs an ADR, with a link once it exists.
+  - *Breakdown*: the task sub-issues, or "single PR".
+- **Task**: one PR of a feature. A task is always a sub-issue of a feature:
+  `gh issue create --type Task --parent <feature>`.
+- **Bug**: what broke and on which host or app, what you expected, and the
+  evidence. The repo is public, so remove secrets from logs before you paste
+  them.
+- **Improvement**: a refactor, optimization or cleanup that isn't feature work,
+  with *Problem* and *Done when*. An improvement fits in one PR. If it needs
+  more, promote it to a feature.
+
+Rules:
+
+- One feature at a time carries the `in progress` label. Before starting a
+  feature, run `gh issue list --type Feature --label "in progress"`. If it
+  lists one, stop and ask the owner. Bugs and improvements don't count.
+- Close a feature by hand when every *Done when* item is checked. Closing its
+  last task doesn't close it.
+- A PR closes its issue with `Closes #N`. A small, self-contained fix needs no
+  issue.
+- The `stale-ideas` workflow labels an idea `stale` after 30 days without
+  activity and closes it as not planned 30 days later. Only the owner removes
+  the `stale` label. A comment on a stale idea keeps it open.
+- Agents file issues when the owner asks or approves, and file them in full.
+- `.github/ISSUE_TEMPLATE/` has templates for ideas, bugs and improvements.
+  Features come from promotion and tasks from `gh`, so they have none.
+
 ## Architecture decision records
 
 Write an ADR for each architecturally significant decision: one that shapes
