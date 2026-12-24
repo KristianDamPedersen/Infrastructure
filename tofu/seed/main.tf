@@ -14,7 +14,7 @@ resource "upcloud_managed_object_storage" "this" {
   }
 }
 
-# Where tofu/terrakube keeps its state (s3 backend), and the break-glass copy of the others.
+# Where the edge and cluster roots keep their state (s3 backend).
 resource "upcloud_managed_object_storage_bucket" "tofu_state" {
   service_uuid = upcloud_managed_object_storage.this.id
   name         = "tofu-state"
