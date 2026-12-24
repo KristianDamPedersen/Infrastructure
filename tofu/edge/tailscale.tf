@@ -53,7 +53,7 @@ resource "tailscale_acl" "this" {
     autoApprovers = {
       routes = {
         # node-1's lab network. Your account approves it until node-1 is tagged (step B).
-        "10.30.0.0/24" = [local.tag_node, "kristiandampedersen@github"]
+        "10.30.0.0/24" = [local.tag_node]
       }
     }
 
