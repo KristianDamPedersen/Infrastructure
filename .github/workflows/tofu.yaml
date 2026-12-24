@@ -1,0 +1,104 @@
+name: tofu
+on:
+  pull_request:
+    paths: ["tofu/edge/**", ".github/workflows/tofu.yaml"]
+  push:
+    branches: [main]
+    paths: ["tofu/edge/**", ".github/workflows/tofu.yaml"]
+  schedule:
+    - cron:  "0 3 * * *" # Nightly drift plan
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write # To add a plan comment
+
+# One run per root at a time + no cancelling
+concurrency:
+  group: tofu-edge
+  cancel-in-progress: false
+
+jobs:
+  edge:
+    # PRs from forks get no secrets; skip them instead of failing
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tofu/edge
+    
+    env:
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11 # Same as Devenv
+          tofu_wrapper: false # keeps tofu's own exit codes for -detailed-exitcode
+      - name: Load secrets from ci.sops.yaml
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          nix run nixpkgs#sops -- -d "$GITHUB_WORKSPACE/secrets/ci.sops.yaml" > "$RUNNER_TEMP/ci.yaml"
+          load() {
+            v=$(yq -r ".\"$2\"" "$RUNNER_TEMP/ci.yaml")
+            echo "::add-mask::$v"
+            echo "$1=$v" >> "$GITHUB_ENV"
+          }
+          load AWS_ACCESS_KEY_ID tofu-state-access-key-id
+          load AWS_SECRET_ACCESS_KEY tofu-state-secret-access-key
+          load TF_VAR_state_passphrase edge-state-passphrase
+          load NTFY_TOPIC ntfy-topic
+          load NTFY_TOKEN ntfy-token
+          rm "$RUNNER_TEMP/ci.yaml"
+
+      - run: tofu init -input=false
+
+      - name: Plan
+        if: github.event_name == 'pull_request'
+        run: tofu plan -input=false -no-color 2>&1 | tee plan.txt
+      
+      - name: Comment the plan on the PR
+        if: github.event_name == 'pull_request' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "### \`tofu/edge\` plan"
+            echo
+            echo '```'
+            head -c 60000 plan.txt # GitHub caps comments at 65,536 characters
+            echo '```'
+            echo
+            echo "[Run]($RUN_URL)"
+          } > comment.md
+          gh pr comment "$PR" --body-file comment.md --edit-last --create-if-none
+
+      - name: Apply
+        if: github.event_name == 'push'
+        run: tofu apply -input=false -auto-approve
+
+      - name: Drift plan
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set +e
+          tofu plan -input=false -no-color -detailed-exitcode
+          code=$?
+          set -e
+          # 0: no changes, 1: error, 2: changes (drift)
+          if [ "$code" -eq 2 ]; then
+            curl -fsS -H "Authorization: Bearer $NTFY_TOKEN" -H "Title: tofu/edge drift" \
+            -d "The nightly plan isn't empty: $RUN_URL" "https://ntfy.sh/$NTFY_TOPIC"
+          fi
+          [ "$code" -ne 1 ]
+
+      - name: Alert on failure
+        if: failure() && github.event_name != 'pull_request'
+        working-directory: .
+        run: |
+          curl -fsS -H "Authorization: Bearer $NTFY_TOKEN" -H "Title: tofu/edge ${{ github.event_name }} failed" \
+          -d "$RUN_URL" "https://ntfy.sh/$NTFY_TOPIC"
+
