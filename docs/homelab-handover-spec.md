@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 16, 2026
 
-**Status (Dec 23, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2, 3 and 4 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt. Spikes 1, 2 and 3 passed. OpenTofu now runs in GitHub Actions instead of Terrakube (ADR-0005). Phase 5 is in progress: the CI age key and `secrets/ci.sops.yaml` exist, and next is the OpenTofu workflow with a minimal `tofu/edge` root. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
+**Status (Dec 24, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2 to 5 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt; OpenTofu runs in GitHub Actions (ADR-0005), with plan comments on PRs, apply on merge and a nightly drift plan for `edge`. Spikes 1 to 3 passed. Next is phase 6. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -401,6 +401,7 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
    - By hand in the Tailscale admin console: `tag:ci`, its ACL (the Incus, Talos and Kubernetes API ports only) and a workload identity federation credential that creates ephemeral nodes with that tag. `tofu/edge` takes the ACL over in phase 6.
    - `.github/workflows/tofu.yaml`: `fmt -check` and `validate` on every root, plan on PRs with a comment, apply on merge, the `cluster` GitHub Environment with a required reviewer, a `concurrency` group per root, and the nightly drift plan to ntfy.
    - *Done when:* spike 3 passes; a PR adding a minimal `tofu/edge` root (backend and providers only) gets a plan comment; and its merge runs apply and writes `edge`'s state to `tofu-state`.
+   - *Status:* done (Dec 24, 2026). Spike 3 passed (PR #29). The `terrakube` bucket and its user are gone (#30). `.github/workflows/tofu.yaml` (#32) plans `tofu/edge` on PRs from this repository and comments the plan, applies on merge to `main`, runs a drift plan nightly, and sends failed applies and drift to ntfy. The first apply wrote `edge/terraform.tfstate` to `tofu-state`. The `cluster` Environment with a required reviewer, and a run per root, come with `tofu/cluster` in phase 7.
 6. **tofu/edge.** The Cloudflare zone (then point the nameservers at Hostinger to Cloudflare by hand), and apex and wildcard A records pointing at the static home IP with `proxied = false`; the `pg-backups` and `immich-restic` buckets, each with its own key; Tailscale ACLs, tags and auth keys. Keys stay as outputs that the `cluster` root reads. `tofu/edge` imports the `tag:ci` ACL made by hand in phase 5 and tightens the policy ([#28](https://github.com/KristianDamPedersen/Infrastructure/issues/28)).
    - *Done when:* `dig photos.kristianpedersen.dk` returns the home IP, and the edge outputs list a key for each bucket.
 7. **tofu/cluster.**
@@ -533,7 +534,7 @@ Still open:
 - [ ] CrowdSec with Envoy Gateway: which bouncer to use and how it attaches (external authorization or another mechanism).
 - [ ] CloudNativePG: a supported PostgreSQL image with VectorChord, managed roles with superuser, and the Barman Cloud plugin's ObjectStore settings for UpCloud's S3 endpoint.
 - [ ] VolSync with Longhorn: the VolumeSnapshotClass settings and the restic mover's retention fields.
-- [ ] OpenTofu's s3 backend against UpCloud Object Storage: endpoint flags and native locking (`use_lockfile`). UpCloud supports the conditional write (`If-None-Match: *`) the lock file needs.
+- [x] OpenTofu's s3 backend against UpCloud Object Storage: `endpoints = { s3 = "https://<id>.upcloudobjects.com" }` is an argument in the backend (the aws provider writes it as a block), with `use_path_style` and the four `skip_*` flags; `region` is required but ignored. `use_lockfile = true` works: UpCloud supports the conditional write (`If-None-Match: *`), and a plan takes and releases the lock in the bucket. `skip_s3_checksum` wasn't needed.
 - [ ] UpCloud: Object Storage pricing at your expected size (billed hourly in 250 GiB blocks, at least one block; the price wasn't found in the docs), and what happens to services and buckets when prepaid credit runs out.
 - [x] comin: `services.comin.remotes = [{ name; url; branches.main.name; }]`; the poll interval is `remotes.*.poller.period` (default 60 s). comin builds `nixosConfigurations.<networking.hostName>` (override with `services.comin.hostname`). `main` is deployed with `switch`; a `testing-<hostname>` branch is deployed with `test`, so a reboot returns to `main`. comin refuses `main` if it isn't a fast-forward. A public repo needs no deploy key.
 - [x] comin hooks: a failed deployment doesn't fail the `comin` unit, so `OnFailure` can't catch it. `services.comin.postBuildCommand` and `postDeploymentCommand` run a script with `COMIN_PHASE`, `COMIN_STATUS` (`failed` on failure), `COMIN_GIT_SHA`, `COMIN_HOSTNAME` and `COMIN_ERROR_MSG`. When a commit builds to the system already running, comin skips the deployment.
@@ -546,5 +547,5 @@ Still open:
 - [ ] Envoy Gateway `SecurityPolicy` with Authentik as the OIDC provider for apps without their own login.
 - [ ] ntfy as a target for Flux's notification-controller (native provider or generic webhook).
 - [x] Tailscale's GitHub Action: workload identity federation with `tag:ci` creates ephemeral nodes, and the action logs out when the job ends (spike 3).
-- [ ] GitHub Actions for OpenTofu: posting and updating a plan comment, required reviewers on an Environment for a public repository, and `pull_request` from forks getting no secrets.
+- [x] GitHub Actions for OpenTofu: `gh pr comment --edit-last --create-if-none` keeps one plan comment per PR. `opentofu/setup-opentofu@v2` needs `tofu_wrapper: false` for `-detailed-exitcode`. Values loaded with `::add-mask::` show as `***` in later steps. Not yet checked: required reviewers on an Environment (phase 7), and fork PRs, which the job skips by condition.
 - [ ] OpenTofu state encryption with `terraform_remote_state`: how `cluster` decrypts `edge`'s state.
