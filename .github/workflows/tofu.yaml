@@ -53,6 +53,7 @@ jobs:
           load NTFY_TOPIC ntfy-topic
           load NTFY_TOKEN ntfy-token
           load CLOUDFLARE_API_TOKEN cloudflare-api-token
+          load UPCLOUD_TOKEN upcloud-token
           rm "$RUNNER_TEMP/ci.yaml"
 
       - run: tofu init -input=false
