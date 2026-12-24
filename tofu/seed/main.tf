@@ -19,9 +19,3 @@ resource "upcloud_managed_object_storage_bucket" "tofu_state" {
   service_uuid = upcloud_managed_object_storage.this.id
   name         = "tofu-state"
 }
-
-# Where Terrakube keeps the state of the edge and cluster workspaces.
-resource "upcloud_managed_object_storage_bucket" "terrakube" {
-  service_uuid = upcloud_managed_object_storage.this.id
-  name         = "terrakube"
-}
