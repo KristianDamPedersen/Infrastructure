@@ -25,5 +25,14 @@
         }
       '';
     };
+
+    # Route the lab network into the tailnet. The tailnet policy's autoApprovers
+    # approve 10.30.0.0/24 for tag:node, so no click in the admin console.
+    services.tailscale = {
+      # Turns on IP forwarding and loose reverse-path filtering for the subnet router.
+      useRoutingFeatures = "server";
+      # Applied with `tailscale set` on every switch, unlike extraUpFlags (first login only).
+      extraSetFlags = [ "--advertise-routes=10.30.0.0/24" ];
+    };
   };
 }
