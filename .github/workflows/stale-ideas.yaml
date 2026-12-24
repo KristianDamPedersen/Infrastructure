@@ -1,0 +1,28 @@
+name: stale-ideas
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v11
+        with:
+          only-issue-types: Idea
+          days-before-stale: 30
+          days-before-close: 30
+          # Only the owner brings an idea back, by removing the label
+          remove-stale-when-updated: false
+          stale-issue-label: stale
+          stale-issue-message: >
+            No activity for 30 days, so this idea is now stale. It closes as not
+            planned in 30 days unless the owner removes the `stale` label.
+          close-issue-message: Closed after 60 days without activity. Reopen it to pick it up again.
+          close-issue-reason: not_planned
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
