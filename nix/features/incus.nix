@@ -1,5 +1,5 @@
 {
-  flake.nixosModules.incus = { ... }: {
+  flake.nixosModules.incus = { config, pkgs, ... }: {
     virtualisation.incus = {
       enable = true;
 
@@ -49,6 +49,29 @@
 
     # Incus API only over Tailscale
     networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 8443 ];
+
+    # Trust GitHub Actions' client certificate, restricted to the default project.
+    # Not in the preseed: preseed certificates are create-only, and the preseed
+    # runs on every switch and boot, so the second run would fail with 409.
+    systemd.services.incus-trust-ci = {
+        description = "Trust the CI client certificate in Incus";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "incus.service" "incus-preseed.service" ];
+        requires = [ "incus.service" ];
+        serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+        };
+        path = [ config.virtualisation.incus.package pkgs.openssl pkgs.coreutils ];
+        script = ''
+          fp=$(openssl x509 -in ${./incus-ci-client.crt} -noout -fingerprint -sha256 \
+               | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f')
+          if ! incus config trust show "$fp" >/dev/null 2>&1; then
+            incus config trust add-certificate ${./incus-ci-client.crt} \
+              --name ci --type client --restricted --projects default
+          fi
+        '';
+    };
 
     # VMs on labbr0 need DHCP and DNS from Incus's dnsmasq on the host
     networking.firewall.interfaces.labbr0 = {
