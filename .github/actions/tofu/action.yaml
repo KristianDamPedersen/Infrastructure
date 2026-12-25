@@ -75,5 +75,6 @@ runs:
         oauth-client-id: ${{ inputs.ts-client-id }}
         audience: ${{ inputs.ts-audience }}
         tags: tag:ci
-        args: --accept-routes # Reach the VMs through node-1s subnet route.
+        # The action already runs `tailscale up --accept-routes`, so the lab VMs are
+        # reachable through node-1's subnet route without extra args.
   
