@@ -4,3 +4,4 @@ devenv.local.nix
 result
 .terraform/
 *.tfstate.backup
+.incus/

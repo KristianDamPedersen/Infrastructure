@@ -1,0 +1,80 @@
+name: OpenTofu setup
+description: >-
+  Install OpenTofu, load one root's secrets from ci.sops.yaml, and for roots
+  that reach the lab, join the tailnet and write the Incus client files.
+
+inputs:
+  root:
+    description: Root folder under tofu/ (edge, cluster, etc.)
+    required: true
+  sops-age-key:
+    description: The CI age key that decrypts secrets/ci.sops.yaml
+    required: true
+  lab:
+    description: '"true" for roots that reach the lab over the tailnet'
+    default: "false"
+  ts-client-id:
+    description: The runner's Tailscale federated identity (tag:ci)
+    default: ""
+  ts-audience:
+    description: Its audience
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@v31
+    - uses: opentofu/setup-opentofu@v2
+      with:
+        tofu_version: 1.13.11
+        tofu_wrapper: false
+
+    - name: Load secrets from ci.sops.yaml
+      shell: bash
+      env:
+        SOPS_AGE_KEY: ${{ inputs.sops-age-key }}
+        ROOT: ${{ inputs.root }}
+        LAB: ${{ inputs.lab }}
+      run: |
+        ci="$RUNNER_TEMP/ci.yaml"
+        nix run nixpkgs#sops -- -d secrets/ci.sops.yaml > "$ci"
+        load() {
+          v=$(yq -r ".\"$2\"" "$ci")
+          echo "::add-mask::$v"
+          echo "$1=$v" >> "$GITHUB_ENV"
+        }
+        # Every root: the state bucket, its own state passphrase, and ntfy for alerts
+        load AWS_ACCESS_KEY_ID tofu-state-access-key-id
+        load AWS_SECRET_ACCESS_KEY tofu-state-secret-access-key
+        load TF_VAR_state_passphrase "$ROOT-state-passphrase"
+        load NTFY_TOPIC ntfy-topic
+        load NTFY_TOKEN ntfy-token
+
+        # Only the root that needs a cloud token gets it.
+        case "$ROOT" in
+          edge)
+            load CLOUDFLARE_API_TOKEN cloudflare-api-token
+            load UPCLOUD_TOKEN upcloud-token
+            ;;
+        esac
+        if [ "$LAB" = true ]; then
+          # The incus provider reads its certificates from files, not variables
+          d="tofu/$ROOT/.incus"
+          mkdir -p "$d/servercerts"
+          cp nix/features/incus-ci-client.crt "$d/client.crt"
+          yq -r '."incus-client-key"' "$ci" > "$d/client.key"
+          chmod 600 "$d/client.key"
+          cp "tofu/$ROOT/certs/node-1.crt" "$d/servercerts/node-1.crt"
+        fi
+        rm "$ci"
+
+    - name: Join the tailnet
+      if: inputs.lab == 'true'
+      uses: tailscale/github-action@v4
+      with:
+        oauth-client-id: ${{ inputs.ts-client-id }}
+        audience: ${{ inputs.ts-audience }}
+        tags: tag:ci
+        # The action already runs `tailscale up --accept-routes`, so the lab VMs are
+        # reachable through node-1's subnet route without extra args.
+  
