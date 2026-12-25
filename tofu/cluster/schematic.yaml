@@ -1,0 +1,7 @@
+# Image Factory schematic for the Talos nodes. Longhorn needs both extensions.
+# siderolabs/qemu-guest-agent is left out: Incus never offers the ports it would be waiting for.
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/iscsi-tools
+      - siderolabs/util-linux-tools
