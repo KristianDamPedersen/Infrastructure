@@ -2,7 +2,7 @@
 
 Dec 11, 2026 · @Kristian · last updated Dec 16, 2026
 
-**Status (Dec 25, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2 to 7 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt; OpenTofu runs in GitHub Actions (ADR-0005); `tofu/edge` manages the Cloudflare zone, the backup buckets and the tailnet policy, and node-1 is tagged `tag:node` and routes `10.30.0.0/24` into the tailnet. `tofu/cluster` runs two Talos v1.14.9 VMs (Kubernetes v1.37.1) behind an approval gate, and `tofu/platform` has installed Cilium and the Flux Operator (ADR-0006, ADR-0007); Flux reconciles `flux/clusters/home` from `main`. Spikes 1 to 3 passed. Next is phase 8. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
+**Status (Dec 25, 2026):** phase 1 mostly done (the offline copy of the age key is still open). Phases 2 to 7 done: node-1 deploys `main` through comin, is on the tailnet, runs Incus as a one-member cluster with `labbr0`, and sends ntfy alerts, including from a Wi-Fi watchdog; `tofu/seed` has created the object storage in Frankfurt; OpenTofu runs in GitHub Actions (ADR-0005); `tofu/edge` manages the Cloudflare zone, the backup buckets and the tailnet policy, and node-1 is tagged `tag:node` and routes `10.30.0.0/24` into the tailnet. `tofu/cluster` runs two Talos v1.14.9 VMs (Kubernetes v1.37.1) behind an approval gate, and `tofu/platform` has installed Cilium and the Flux Operator (ADR-0006, ADR-0007); Flux reconciles `flux/clusters/home` from `main`. Spikes 1 to 3 passed. The developer platform is designed (ADR-0008 to ADR-0012): projects as tenants in one tenant list, public and internal Gateways, and one Authentik for workforce and customers. Next is phase 8. Architecture decision records live in `docs/decisions/`, and the decision log links to them. Section 13 holds every *verify* outcome so far.
 
 ## 1. Summary
 
@@ -41,7 +41,7 @@ Each row is settled unless section 13 reopens it. Rows with an architecture deci
 | Block storage | Longhorn on a dedicated Talos user volume; 1 replica now, 2 once node 2 joins | Replicated storage that grows with nodes and fits in 16 GB | Rook-Ceph (too heavy); NFS from host ZFS |
 | Backups | CloudNativePG's Barman Cloud plugin for Postgres and the VolSync restic mover for volumes, both to UpCloud Object Storage | One encrypted off-site copy, as the owner chose | A second local backup repository |
 | Public ingress | Straight to the home IP; the router forwards 80 and 443 to node-1, which hands them to one LoadBalancer IP on its private lab network | Full home upload bandwidth for video, no relay quota | UpCloud relay VPS (0.5 TiB fair-transfer allowance on the smallest plan); Cloudflare proxy (its terms bar video on free plans) |
-| Gateway | Envoy Gateway (Gateway API) with cert-manager | Gateway API is the standard; CrowdSec can plug into Envoy (*verify*) | ingress-nginx |
+| Gateway | Envoy Gateway (Gateway API) with cert-manager, as two Gateways: public on `10.30.0.200` (port-forwarded) and internal on `10.30.0.201` (tailnet only), with `<name>.kristianpedersen.dk` and `<name>.int.kristianpedersen.dk` ([ADR-0012](decisions/0012-public-and-internal-gateways.md)) | Gateway API is the standard; CrowdSec can plug into Envoy (*verify*); an internal service stays off the internet even if its route is wrong | ingress-nginx; one Gateway with internal routes behind sign-in; the Tailscale Kubernetes operator |
 | Protection | CrowdSec agents, a bouncer at the gateway and the community blocklist; lab network isolated from the home LAN by nftables on the host | Free, with shared threat data | Cloudflare |
 | CNI | Cilium with kube-proxy replacement, LB-IPAM and L2 announcements | LoadBalancer IPs on bare metal from one component | flannel plus MetalLB |
 | Secrets | SOPS with age everywhere: sops-nix on hosts, Flux decryption in the cluster, and secretspec (SOPS provider) for workstation secrets inside devenv. The admin age key is post-quantum (`age1pq1…`), stored only in 1Password and fetched with `SOPS_AGE_KEY_CMD` | One tool across every layer; no private key on disk | Vault; External Secrets; secretspec's keyring provider |
@@ -59,8 +59,11 @@ Each row is settled unless section 13 reopens it. Rows with an architecture deci
 | Tailscale login from CI | Workload identity federation: a Tailscale trust credential exchanges the job's GitHub OIDC token for an ephemeral `tag:ci` node. Its client ID and audience are repository variables, not secrets | No Tailscale secret to store or rotate, and the age key stays the only GitHub secret | An OAuth client secret in `secrets/ci.sops.yaml` |
 | Tailnet policy as code | One `tailscale_acl` in `tofu/edge`, written in HCL with `jsonencode()`. OpenTofu's Tailscale provider signs in with its own workload identity federation credential, which carries `tag:tofu`; `tag:tofu` owns `tag:node`, so OpenTofu can tag nodes | Plan comments show the policy diff field by field, and tags are shared values in one file | A HuJSON file read with `file()` (HuJSON isn't JSON, so every change shows as a whole replaced string); Tailscale's gitops-acl-action (a second tool owning the same resource) |
 | node-1's Tailscale login | node-1 is tagged `tag:node` and keeps its node key, which never expires. The hand-made auth key in its SOPS file is read only when node-1 registers from scratch; refresh it, tagged `tag:node`, before a reinstall | No secret flows from OpenTofu state into a host's SOPS file | An OAuth client from `tofu/edge` in node-1's SOPS file (revisit when node-2 is installed) |
-| Identity | Authentik in the cluster, deployed by Flux, its database in its own CloudNativePG cluster; apps sign in over OIDC, configured by Authentik blueprints in Git. The owner signs in with an Authentik account; the second user signs in with Google through an Authentik OAuth source whose enrollment is limited to an allowlist | Single sign-on for both users from the start; no Redis needed since Authentik 2025.10 | Authelia (lighter, but fewer protocols); local accounts per app; open Google enrollment (any Google account could sign up) |
-| App delivery | Own projects are tenants: signed OCI charts from their own repos, pulled by semver range, inside a namespace, quota and network policy defined here. Third-party apps stay platform-managed under flux/apps/ | App configuration lives with the app; the platform keeps control of exposure, access and resources | App configuration copied into this repo; exact pins bumped by Renovate (more review, more noise) |
+| Identity | Authentik in the cluster, deployed by Flux, its database in its own CloudNativePG cluster; apps sign in over OIDC, configured by Authentik blueprints in Git. Workforce users (the owner with an Authentik account, the second user with Google through an allowlisted OAuth source) are `internal` users; customers of public apps are `external` users who sign up per app, with one account across apps. Components choose `none`, `sso`, `b2c` or `gateway`; the admin interface is internal only ([ADR-0011](decisions/0011-workforce-and-customers-in-one-authentik.md)) | Single sign-on for both users from the start; no Redis needed since Authentik 2025.10; one instance serves workforce and customers | Authelia (lighter, but fewer protocols); local accounts per app; open Google enrollment (any Google account could sign up); a second Authentik for customers; an identity provider per app |
+| App delivery | Own projects are tenants: one entry per project in one tenant list (`flux/tenants/tenants.yaml`), expanded by a Flux `ResourceSet` and read by OpenTofu. A project is one namespace and boundary (size preset with overrides, database, egress, secrets) with components that each ship a signed OCI chart from their own repo in `kristianpedersen-lab`, pulled by semver range; the platform generates each `HelmRelease`. Private repos through one read-only GitHub App ([ADR-0008](decisions/0008-projects-as-tenants-in-one-tenant-list.md)). Third-party apps stay platform-managed under flux/apps/ | App configuration lives with the app; the platform keeps control of exposure, access and resources; onboarding is one reviewed entry | App configuration copied into this repo; exact pins bumped by Renovate (more review, more noise); a folder per tenant; `HelmRelease`s shipped by the apps; automatic repo discovery |
+| Project backups | Projects with a database back up to the shared `pg-backups` bucket, with one user per project limited to `pg-backups/<project>/` ([ADR-0009](decisions/0009-backup-users-limited-to-a-project-prefix.md)) | Keeps ADR-0003's intent without a bucket per project | A bucket per project; one key for every project |
+| Project secrets | A project's own secrets are SOPS files in its repos, encrypted to an age key per project, delivered as a signed artifact and decrypted by a `Kustomization` per project ([ADR-0010](decisions/0010-app-secrets-with-a-key-per-project.md)) | Secrets live with the code, and one project's key can't read another's | SOPS files per project in this repo; External Secrets; Sealed Secrets |
+| Developer platform | The organisation `kristianpedersen-lab` for app repos (this repo moves there later); `platform-kit` with a Helm library chart and reusable workflows; a .NET template repo; `catalog-info.yaml` in every repo from the start; Backstage after node 2, once the golden path is proven by hand | Portfolio-quality structure that still earns its place day to day; catalog files make Backstage cheap later | Backstage before the first app; templates without a shared library chart |
 | Alerts | ntfy.sh Supporter plan ($5/month, see README) for a reserved topic only your account can use, plus access tokens. Senders: Flux Alerts, a backup-status CronJob, an UpCloud balance CronJob, the nightly OpenTofu drift plan in GitHub Actions, and on node-1 the `ntfy-send` script used by `notify@` OnFailure units, comin's build and deployment hooks and the Wi-Fi watchdog | One channel to the phone; hosted outside the lab, so it still works when the cluster is down | Self-hosted ntfy (it would go down with what it reports on); email; Discord |
 
 ## 3. Hardware and phase-1 sizing
@@ -147,7 +150,7 @@ Infrastructure/
 │   ├── infra/configs/       # issuer, gateway, LB pool, storage + snapshot classes,
 │   │                        # admission policies, default network policies
 │   ├── apps/{authentik,immich}/   # platform-managed: third-party charts configured here
-│   └── tenants/<app>/            # own projects: signed OCI chart from another repo
+│   └── tenants/tenants.yaml      # the tenant list: one entry per project (ADR-0008)
 └── docs/                    # this spec, platform-contract.md, runbooks, decisions/ (ADRs),
                              # research/ (notes behind a phase's verify items)
 ```
@@ -165,22 +168,46 @@ Infrastructure/
 - Roll back from the systemd-boot menu. comin keeps its own profile (`system-profiles/comin`), so `nixos-rebuild --rollback` would use the stale `system` profile from the install.
 - CI runs `nix flake check`, builds every `nixosConfiguration`, runs `tofu fmt -check` and `tofu validate` on each root, and renders `flux/` with flux-local or kubeconform. Each check is added in the phase that adds the code it checks (today: secrets and Nix). Apart from the OpenTofu workflow (section 6), CI never deploys anything. The `protect-main` ruleset requires a PR and the CI checks before merging to `main`.
 
-**Apps from other repositories (tenants)**
+**Projects from other repositories (tenants)**
 
-Your own projects live in their own repositories and publish a versioned, signed package. This repo only decides where each one runs, what it can reach and which hostname it gets; the app's configuration stays in its own repo. Third-party apps configured here (Immich, Authentik) stay under `flux/apps/` as platform-managed apps, with the same namespace, quota and network-policy setup as tenants.
+Your own software is organised in **projects**. A project has one or more **components** (a frontend, an API, a worker), each in its own repository or in a project monorepo, in the GitHub organisation `kristianpedersen-lab`. Each component publishes a versioned, signed chart. This repo decides where a project runs, what it can reach and which hostnames it gets; each component's configuration stays in its own repo. Third-party apps configured here (Immich, Authentik) stay under `flux/apps/` as platform-managed apps, with the same namespace, quota and network-policy setup as tenants. ADR-0008 records the model.
 
-Each tenant gets a folder `flux/tenants/<app>/` with:
+**The tenant list.** `flux/tenants/tenants.yaml` holds one entry per project. Flux expands it with a `ResourceSet`; `tofu/edge` and `tofu/platform` read the same file with `yamldecode()`. Onboarding a project, adding a component or raising a limit is one pull request to that file.
 
-- **Namespace** with Pod Security `restricted`, plus the label `gateway-access: public` if it may be exposed and a `homelab/hostnames` annotation listing the hostnames it may claim.
-- **ResourceQuota and LimitRange**, which is where the memory budget in section 3 is enforced per app.
-- **ServiceAccount and a namespace-only RoleBinding.** Flux deploys the package as that account (`serviceAccountName`). Flux's multi-tenancy flags (`--no-cross-namespace-refs`, a default service account) mean a tenant chart can't create cluster-wide resources, install CRDs or touch other namespaces.
-- **Default-deny CiliumNetworkPolicy.** Inbound is allowed only from the Gateway's namespace and from its own namespace. Outbound is allowed to DNS and its own namespace (including its CloudNativePG pods). Internet access is opt-in and filtered by domain name.
-- **Platform-provided Secrets** with fixed names: `<app>-oidc` from an Authentik blueprint, and `<app>-backup-s3` for database backups.
-- **Source and release:** an `OCIRepository` pointing at the chart in GHCR with a semver range (for example `>=1.0.0 <2.0.0`), so new minor and patch releases deploy on their own, and a major version needs a one-line change here. `verify` with cosign rejects anything not signed by that repo's own GitHub Actions workflow. The `HelmRelease` values hold only what the platform knows: hostname and resource sizes.
+```yaml
+- project: shop
+  size: medium              # small, medium or large: the namespace's quota
+  limits:                   # optional overrides when the project outgrows its preset
+    memory: 2Gi
+  database: true            # one CloudNativePG cluster for the project
+  egress: [api.stripe.com]  # internet access, filtered by domain name
+  secrets: app              # project-owned secrets (ADR-0010)
+  components:
+    - name: web
+      chart: oci://ghcr.io/kristianpedersen-lab/charts/shop-web
+      version: ">=1.0.0 <2.0.0"
+      exposure: public      # internal (default) or public (ADR-0012)
+      hostnames: [shop.kristianpedersen.dk]
+      auth: b2c             # none (default), sso, b2c or gateway (ADR-0011)
+    - name: api
+      chart: oci://ghcr.io/kristianpedersen-lab/charts/shop-api
+      version: ">=1.0.0 <2.0.0"
+```
 
-**Routes.** The shared Gateway, its wildcard certificate and its listeners belong to the platform. Listeners use `allowedRoutes.namespaces.from: Selector` on `gateway-access: public`, so only labelled namespaces can attach routes. Each app's chart ships its own `HTTPRoute`. A `ValidatingAdmissionPolicy` (built-in CEL) only accepts hostnames listed in the namespace's `homelab/hostnames` annotation, so no app can claim `auth.kristianpedersen.dk`. Apps may attach traffic policies, but admission policy caps timeouts and keeps rate limits on.
+**What each project gets**, generated from its entry:
 
-**Sign-in.** An app that supports OIDC gets a client from an Authentik blueprint in this repo. An app without login gets an Envoy Gateway `SecurityPolicy` that puts Authentik in front of it. Either way, who may sign in is decided here, not in the app repo.
+- **Namespace** named after the project, with Pod Security `restricted`, the labels that let its components attach to the public or internal Gateway, and a `homelab/hostnames` annotation listing the hostnames its components may claim.
+- **ResourceQuota and LimitRange** from the size preset and its overrides, which is where the memory budget in section 3 is enforced per project. A component scales freely inside that boundary; only a pull request here raises it.
+- **ServiceAccount and a namespace-only RoleBinding.** Flux deploys every component as that account. Flux's multi-tenancy settings in the `FluxInstance` (no cross-namespace references, a default service account) and a policy that only allows sources from approved registries mean a tenant chart can't create cluster-wide resources, install CRDs or touch other namespaces.
+- **Default-deny CiliumNetworkPolicy.** Inbound is allowed only from its Gateway and from its own namespace. Outbound is allowed to DNS and its own namespace (including its CloudNativePG pods). Internet access is opt-in through `egress`.
+- **Platform-provided Secrets** with fixed names: `<project>-backup-s3` for database backups (ADR-0009), `<component>-oidc` from Authentik (ADR-0011), the GitHub App's pull Secret for private packages, and the project's `sops-age` key when it owns secrets (ADR-0010).
+- **Per component, a source and a release:** an `OCIRepository` for its chart in GHCR with a semver range, so new minor and patch releases deploy on their own and a major version is a one-line change here. `verify` with cosign rejects anything not signed by that component repo's own workflow, so signing happens in the repo's own job, not inside a shared reusable workflow. The platform generates the `HelmRelease`; its values hold only what the platform knows: hostnames, Secret names and the service account.
+
+**Building blocks for app repos.** `platform-kit` in the organisation holds a Helm library chart (Deployment, Service, HTTPRoute, CronJob, later more workload types) and reusable workflows for building and pushing; `template-dotnet-service` is the first golden-path template, a .NET web service with an optional database and `none`, `sso` or `b2c` sign-in prewired. The project name is the shared key everywhere: the namespace, `app.kubernetes.io/part-of` (set by the library chart), `spec.system` in each repo's `catalog-info.yaml`, and the `project-<name>` topic and `<project>-<component>` repo names on GitHub. Every repo carries a `catalog-info.yaml` from the start, so Backstage can build its catalog when it arrives. Until then, the tenant list is the overview of projects and their components.
+
+**Routes.** The two Gateways, their wildcard certificates and their listeners belong to the platform (ADR-0012). Each listener only accepts routes from namespaces labelled for it, so a component's `exposure` decides whether it can be reached from the internet. Each component's chart ships its own `HTTPRoute`. A `ValidatingAdmissionPolicy` (built-in CEL) only accepts hostnames listed in the namespace's `homelab/hostnames` annotation, so no app can claim `auth.kristianpedersen.dk`. Apps may attach traffic policies, but admission policy caps timeouts and keeps rate limits on.
+
+**Sign-in.** A component's `auth` field decides how it signs in (ADR-0011): `sso` and `b2c` get an OIDC client from an Authentik blueprint generated here, and `gateway` puts Authentik in front of an app with no login of its own through an Envoy Gateway `SecurityPolicy`. Either way, who may sign in is decided here, not in the app repo.
 
 **The contract.** `docs/platform-contract.md` is what app repos code against: the Gateway name and namespace, hostname rules, Secret names, the CloudNativePG `ObjectStore` name, quota defaults, the labels the platform reads, and how to request internet access. A starter app template that follows it is a good first tenant.
 
@@ -254,7 +281,8 @@ Both laptops connect over Wi-Fi only, so the VMs can't join the home LAN directl
 | talos-cp-1 | 10.30.0.10 | Fixed DHCP lease from Incus (`ipv4.address` on the NIC, set by OpenTofu) |
 | talos-w-1 | 10.30.0.11 | Fixed lease, set the same way; the only node that announces LoadBalancer IPs |
 | LB-IPAM pool | 10.30.0.200 to .220 | Cilium L2 announcements on `labbr0` |
-| Envoy Gateway | 10.30.0.200 | Where node-1 sends forwarded 80 and 443 |
+| Envoy Gateway (public) | 10.30.0.200 | Where node-1 sends forwarded 80 and 443 |
+| Envoy Gateway (internal) | 10.30.0.201 | Reachable only over the tailnet through node-1's subnet route; `*.int.kristianpedersen.dk` points here (ADR-0012) |
 
 The Incus bridge exists only inside the host, so Cilium's L2 announcements work normally there, and the Wi-Fi link never sees a VM's MAC address. Incus's DHCP gives each VM its fixed address from first boot, which also covers Talos maintenance mode.
 
@@ -287,7 +315,7 @@ At home, `photos.kristianpedersen.dk` resolves to the public IP. That only works
 
 - Immich uploads large videos, so give the Immich route a long request timeout (15 minutes or more) and no body size limit. Use Envoy Gateway's ClientTrafficPolicy and BackendTrafficPolicy.
 - CrowdSec agents read Envoy's access logs. Exclude the Tailscale range and the home LAN, and watch for false positives from bursts of thumbnail requests in the Immich app. How the bouncer plugs into Envoy Gateway is the main item to *verify* here.
-- Expose nothing on the public listener except routes meant to be public. Longhorn's UI, Flux and Talos stay on Tailscale.
+- Expose nothing on the public Gateway except routes meant to be public. Longhorn's UI, Flux's UI, Backstage, Authentik's admin interface and every component with `exposure: internal` attach to the internal Gateway, and Talos stays on Tailscale.
 
 **Tailscale.** The tailnet is `KristianDamPedersen@github`; `tofu/edge` owns its policy since phase 6 (`tofu/edge/tailscale.tf`), and the admin console is read-only by convention. node-1 is tagged `tag:node` and is a subnet router for 10.30.0.0/24 (`nix/hosts/node-1/lab-network.nix`); the policy's `autoApprovers` approve that route for `tag:node`. The owner's login reaches everything, including the lab network. `tag:ci` reaches only the Incus API on node-1 (8443); phase 7 adds the Talos (50000) and Kubernetes (6443) API ports on the lab network. Any other user gets nothing until a grant names them. The policy's `tests` assert the `tag:ci` limits and the owner's access on every apply.
 
@@ -373,7 +401,7 @@ flux/apps/immich/
 
 ## 10. Implementation plan
 
-Build the lab in eleven phases, bottom layer first. Each phase ends with a check that proves it works before the next one starts. Phase 4 needs only the internet, so it can run alongside phase 3.
+Build the lab in twelve phases, bottom layer first. Each phase ends with a check that proves it works before the next one starts. Phase 4 needs only the internet, so it can run alongside phase 3.
 
 **Risk spikes, run as early as possible.** Five assumptions could change the design if they fail. Each one gets a throwaway test at the earliest point it can run, before anything is built on top of it. Record each result in section 13.
 
@@ -423,14 +451,16 @@ Build the lab in eleven phases, bottom layer first. Each phase ends with a check
    - **7.5 Flux** (in `platform`). The Flux Operator bootstrap module with the `sops-age` Secret, after Cilium. The `FluxInstance` in `flux/clusters/home/` syncs the public repo over HTTPS, with a `kustomize.patches` entry adding SOPS decryption. `edge`'s outputs moved to phases 8–11, each written when Flux has created its namespace (decision log).
    - *Done when:* both nodes are Ready, `talos-w-1` joined through the worker config, no app pod is scheduled on `talos-cp-1`, and `flux get kustomizations` shows `flux-system` reconciled.
    - *Status:* done (Dec 25, 2026). 7.0 research and ADR-0006/0007 (#44); the CI certificate trusted by `incus-trust-ci` (#49, regenerated with a named curve in #50); secrets, lab grants and cert-manager's token (#51); the `cluster` Environment, the composite action and the per-root plan comments (#52); the VMs with the ISO checksum and the delete guard (#53); Talos, bootstrap and kubeconfig (#54, fixed in #55); `tofu/platform` with Cilium (#56); the Flux Operator and `FluxInstance` (#57). `talosctl` and `kubectl` show both nodes Ready on v1.37.1, etcd running, no kube-proxy, `/var/mnt/longhorn` mounted on the worker, and `flux-system` applied from `main`. node-1 had 7.7 GiB free afterwards, before the guests fill their memory (spike 2: about 3.3 GiB once the worker is full).
-8. **flux/infra.** Controllers first: Cilium, cert-manager, Envoy Gateway, Longhorn, snapshot-controller, VolSync, CrowdSec, and CloudNativePG with its Barman Cloud plugin. Then configs: the LB pool and L2 policy, the ClusterIssuer, the shared Gateway, StorageClass and VolumeSnapshotClass, the CrowdSec bouncer, and the platform policies: Flux multi-tenancy lockdown, the hostname admission policy, and default-deny network policies for every app namespace. Flux Alerts, a small CronJob that checks CloudNativePG and VolSync backup status, another that checks the UpCloud balance through its API, and an alert when node-1's ZFS pool passes about 80 % (the Incus zvols are thin, phase 7) post to ntfy.
-   - *Done when:* the Gateway holds 10.30.0.200, a test HTTPRoute serves a page with a valid certificate when requested from node-1, a test PVC binds and snapshots, and `cscli decisions list` works.
+8. **flux/infra.** Controllers first: Cilium, cert-manager, Envoy Gateway, Longhorn, snapshot-controller, VolSync, CrowdSec, and CloudNativePG with its Barman Cloud plugin. Then configs: the LB pool and L2 policy, the ClusterIssuer, the shared Gateway, StorageClass and VolumeSnapshotClass, the CrowdSec bouncer, and the platform policies: Flux multi-tenancy lockdown, the hostname admission policy, and default-deny network policies for every app namespace. The tenant machinery (ADR-0008): the `tenants` `ResourceSet` with `flux/tenants/tenants.yaml`, quotas and LimitRanges from size presets, the source allowlist, Flux's multi-tenancy settings in the `FluxInstance`, and the internal Gateway on `10.30.0.201` with `*.int` DNS and certificate (ADR-0012). Flux Alerts, a small CronJob that checks CloudNativePG and VolSync backup status, another that checks the UpCloud balance through its API, and an alert when node-1's ZFS pool passes about 80 % (the Incus zvols are thin, phase 7) post to ntfy.
+   - *Done when:* the public Gateway holds 10.30.0.200 and the internal one 10.30.0.201, a test HTTPRoute serves a page with a valid certificate when requested from node-1, a test PVC binds and snapshots, `cscli decisions list` works, and a throwaway `hello` project from a public image comes up from one tenant-list entry with its namespace, quota and policies, reachable on the internal Gateway over the tailnet.
 9. **Open the front door.** On the router: forward 80 and 443 to node-1's reserved Wi-Fi address. Turn on NAT loopback, or add a local DNS override for the domain.
    - *Done when:* the test page loads over mobile data with a valid certificate, and an IP banned by hand with `cscli decisions add` gets a 403.
 10. **Authentik.** flux/apps/authentik/: the Helm chart with server and worker, its own CloudNativePG cluster authentik-db, an HTTPRoute for auth.kristianpedersen.dk, and blueprints for both users and the Immich OIDC application.
     - *Done when:* both users can log in at auth.kristianpedersen.dk over mobile data, and the Immich application exists without having been created by hand.
 11. **Immich.** Everything in `flux/apps/immich/`, with OIDC pointed at Authentik.
     - *Done when:* both phones back up over mobile data, smart search finds a photo by description, the first VolSync backup succeeded, and the `immich` database has a completed base backup in the bucket. Then migrate from Google Photos and run the drills in section 11.
+12. **Developer platform.** The organisation `kristianpedersen-lab` with a read-only GitHub App for private packages; `platform-kit` with the Helm library chart and reusable workflows; `template-dotnet-service`; project-owned secrets (ADR-0010); and the first real project, onboarded through one tenant-list entry. Backstage follows after node 2 (section 12).
+   - *Done when:* a new project created from the template builds, signs and publishes its chart, comes up from one tenant-list entry with its database and backups to its own prefix, serves its hostname on the right Gateway, signs in with its `auth` mode, and decrypts one secret from its own repo.
 
 ## 11. Verification and restore drills
 
@@ -463,6 +493,10 @@ Node 2 adds a worker and a second storage replica, not a second control plane. W
 **Node 3:** move to three control planes, one per host. Incus also gets a proper three-member database.
 
 **Later experiments**, each a self-contained change:
+
+- Backstage, once node 2 adds memory and the golden path is proven by hand: the catalog from every repo's `catalog-info.yaml`, a software template that creates the repos and opens the tenant-list pull request, and the Flux plugin. It needs its own CloudNativePG cluster.
+- Preview environments per pull request with a Flux Operator `ResourceSet` and a GitHub pull request input provider, once there's memory for them.
+- kro or Score as a higher-level app spec, if the library chart stops being enough.
 
 - GPU machine learning with the GTX 1050 through PCI passthrough and the Talos NVIDIA extensions. Laptop GPUs are often hard to pass through, so try it on node 2 first.
 - Monitoring: VictoriaMetrics or kube-prometheus-stack plus Grafana, once there's memory to spare.
