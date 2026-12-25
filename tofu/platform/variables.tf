@@ -9,3 +9,9 @@ variable "cluster_state_passphrase" {
   type        = string
   sensitive   = true
 }
+
+variable "flux_age_key" {
+  description = "Flux's age identity, for the sops-age Secret. Set as TF_VAR_flux_age_key."
+  type        = string
+  sensitive   = true
+}

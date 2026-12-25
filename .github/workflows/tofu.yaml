@@ -6,6 +6,7 @@ on:
       - "tofu/cluster/**"
       - "tofu/platform/**"
       - "flux/infra/controllers/cilium/**"
+      - "flux/clusters/**"
       - ".github/workflows/tofu.yaml"
       - ".github/actions/tofu/**"
       - ".github/scripts/**"
@@ -16,6 +17,7 @@ on:
       - "tofu/cluster/**"
       - "tofu/platform/**"
       - "flux/infra/controllers/cilium/**"
+      - "flux/clusters/**"
       - ".github/workflows/tofu.yaml"
       - ".github/actions/tofu/**"
       - ".github/scripts/**"
@@ -60,6 +62,7 @@ jobs:
               - *shared
               - "tofu/platform/**"
               - "flux/infra/controllers/cilium/**"
+              - "flux/clusters/**"
 
   edge:
     needs: changes

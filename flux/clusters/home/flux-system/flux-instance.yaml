@@ -1,0 +1,40 @@
+# Flux itself. tofu/platform's bootstrap applies this once if it's
+# missing; from then on Flux reconciles it from this file like everything else.
+apiVersion: fluxcd.controlplane.io/v1
+kind: FluxInstance
+metadata:
+  name: flux
+  namespace: flux-system
+spec:
+  distribution:
+    version: "2.10.x"
+    registry: "ghcr.io/fluxcd"
+    artifact: oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests
+  components:
+    - source-controller
+    - kustomize-controller
+    - helm-controller
+    - notification-controller
+  cluster:
+    type: kubernetes
+    size: small
+    networkPolicy: true
+  # The public repo over HTTPS: no credential in the cluster, like comin on the hosts.
+  sync:
+    kind: GitRepository
+    url: https://github.com/KristianDamPedersen/Infrastructure.git
+    ref: refs/heads/main
+    path: flux/clusters/home
+  kustomize:
+    patches:
+      # SOPS decryption for everything Flux applies from Git, with the sops-age Secret.
+      - target:
+          kind: Kustomization
+        patch: |
+          - op: add
+            path: /spec/decryption
+            value:
+              provider: sops
+              secretRef:
+                name: sops-age
+
