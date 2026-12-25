@@ -6,7 +6,7 @@ on:
       - "tofu/cluster/**"
       - ".github/workflows/tofu.yaml"
       - ".github/actions/tofu/**"
-      - ".github/scripts/plan-comment.sh"
+      - ".github/scripts/**"
   push:
     branches: [main]
     paths:
@@ -14,7 +14,7 @@ on:
       - "tofu/cluster/**"
       - ".github/workflows/tofu.yaml"
       - ".github/actions/tofu/**"
-      - ".github/scripts/plan-comment.sh"
+      - ".github/scripts/**"
   schedule:
     - cron: "0 3 * * *" # Nightly drift plan
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
             shared: &shared
               - ".github/workflows/tofu.yaml"
               - ".github/actions/tofu/**"
-              - ".github/scripts/plan-comment.sh"
+              - ".github/scripts/**"
             edge:
               - *shared
               - "tofu/edge/**"
@@ -144,7 +144,11 @@ jobs:
 
       - name: Plan
         if: github.event_name == 'pull_request'
-        run: tofu plan -input=false -no-color 2>&1 | tee plan.txt
+        run: tofu plan -input=false -no-color -out=tfplan 2>&1 | tee plan.txt
+
+      - name: No VM deletes
+        if: github.event_name == 'pull_request'
+        run: '"$GITHUB_WORKSPACE/.github/scripts/no-deletes.sh" tfplan'
 
       - name: Comment the plan on the PR
         if: github.event_name == 'pull_request' && !cancelled()
@@ -197,7 +201,10 @@ jobs:
           ts-audience: ${{ vars.TS_AUDIENCE }}
 
       - run: tofu init -input=false
-      - run: tofu apply -input=false -auto-approve
+      - run: tofu plan -input=false -out=tfplan
+      - name: No VM deletes
+        run: '"$GITHUB_WORKSPACE/.github/scripts/no-deletes.sh" tfplan'
+      - run: tofu apply -input=false tfplan
 
       - name: Alert on failure
         if: failure()

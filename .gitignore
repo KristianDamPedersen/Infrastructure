@@ -5,3 +5,4 @@ result
 .terraform/
 *.tfstate.backup
 .incus/
+*.iso

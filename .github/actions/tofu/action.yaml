@@ -77,4 +77,13 @@ runs:
         tags: tag:ci
         # The action already runs `tailscale up --accept-routes`, so the lab VMs are
         # reachable through node-1's subnet route without extra args.
+    
+    - name: Fetch the Talos ISO
+      if: inputs.root == 'cluster'
+      shell: bash
+      working-directory: tofu/cluster
+      run: |
+        id=$(curl -fsS -X POST --data-binary @schematic.yaml https://factory.talos.dev/schematics | jq -r .id)
+        curl -fsSLo talos.iso "https://factory.talos.dev/image/$id/$(cat talos-version.txt)/metal-amd64.iso"
+        sha256sum -c talos-iso.sha256
   
