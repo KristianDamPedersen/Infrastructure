@@ -1,0 +1,33 @@
+# Static address on labbr0. It equals the Incus DHCP lease, so the nodes keep one
+# IP from maintenance mode through install. Configuring a link turns off DHCP.
+apiVersion: v1alpha1
+kind: LinkConfig
+name: ${interface}
+addresses:
+  - address: ${ip}/24
+routes:
+  - gateway: 10.30.0.1 # no destination: the default route through node-1
+---
+apiVersion: v1alpha1
+kind: ResolverConfig
+nameservers:
+  - address: 10.30.0.1 # Incus' dnsmasq on node-1
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: ${hostname}
+auto: off # the default config has auto: stable, which would override the name
+---
+# Cilium replaces both later. Removing KubeProxyConfig would bring kube-proxy back
+apiVersion: v1alpha1
+kind: KubeFlannelCNIConfig
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
+---
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: ${installer_image}

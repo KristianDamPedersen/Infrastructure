@@ -1,0 +1,10 @@
+# Longhorn's disk: the one that isn't the system disk and is over 300gb.
+# Incus disks have no serial, so the selector goes by size. Mounted at /var/mnt/longhorn.
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: longhorn
+provisioning:
+  diskSelector:
+    match: '!system_disk && disk.size > 300u * GB'
+  grow: true # with no maxSize: the whole disk.
+  minSize: 100GB
