@@ -1,0 +1,19 @@
+# The Flux Operator's settings, shared by Flux (which manages the operator from here on)
+# and by tofu/platform's bootstrap module (which installs it on a rebuilt cluster).
+multitenancy:
+  # Without this, the chart lets every namespace admin create ResourceSets, which the
+  # operator then applies with its own cluster-admin rights.
+  enabled: true
+
+  # ResourceSets without serviceAccountName run as this account in their own namespace.
+  # Platform ones in flux-system get the operator's rights; a tenant namespace has no
+  # such account, so a tenant's ResourceSet fails closed.
+  defaultServiceAccount: flux-operator
+web:
+  enabled: false # no login yet; comes back behind Authentik
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi # The chart's default limit is 1Gi

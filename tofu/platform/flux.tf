@@ -9,7 +9,8 @@ module "flux_operator_bootstrap" {
   gitops_resources = {
     instance_yaml = file("${path.module}/../../flux/clusters/home/flux-system/flux-instance.yaml")
     operator_chart = {
-      version = "0.65.0"
+      version     = "0.65.0"
+      values_yaml = file("${path.module}/../../flux/clusters/home/flux-system/flux-operator-values.yaml")
     }
   }
 
