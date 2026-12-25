@@ -57,8 +57,9 @@ runs:
             load UPCLOUD_TOKEN upcloud-token
             ;;
           platform)
-            # Reads cluster's state (ADR-0006).
+            # Reads cluster's state (ADR-0006), and creates Flux's sops-age Secret.
             load TF_VAR_cluster_state_passphrase cluster-state-passphrase
+            load TF_VAR_flux_age_key flux-age-key
             ;;
         esac
         if [ "$ROOT" = cluster ]; then
