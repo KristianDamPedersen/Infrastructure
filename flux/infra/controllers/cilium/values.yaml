@@ -1,0 +1,26 @@
+# Cilium on Talos (docs.siderolabs.com, "Deploying Cilium CNI"), kube-proxy-free.
+# Read once by tofu/platform to install, then Flux's HelmRelease adopts the release.
+ipam:
+  mode: kubernetes
+kubeProxyReplacement: true
+# KubePrism: Talos's local API proxy on every node, so Cilium reaches the API
+# without kube-proxy or a ClusterIP.
+k8sServiceHost: localhost
+k8sServicePort: 7445
+securityContext:
+  capabilities:
+    # Talos's list: no SYS_MODULE, which Talos doesn't allow.
+    ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: /sys/fs/cgroup
+# LoadBalancer IPs on labbr0. The pool and policy for this come later.
+l2announcements:
+  enabled: true
+k8sClientRateLimit: # L2 announcements renew leases through the API
+  qps: 10
+  burst: 20
+operator:
+  replicas: 1 # one worker for now.
