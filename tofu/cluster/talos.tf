@@ -38,6 +38,7 @@ data "talos_machine_configuration" "node" {
       interface       = "enp5s0" # from talosctl get links --insecure
       installer_image = data.talos_image_factory_urls.this.urls.installer
     })],
+    each.value.role == "controlplane" ? [file("${path.module}/patches/controlplane.yaml")] : [],
     each.value.longhorn_gb > 0 ? [file("${path.module}/patches/longhorn.yaml")] : [],
   )
 }

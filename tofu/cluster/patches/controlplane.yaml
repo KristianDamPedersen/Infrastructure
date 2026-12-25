@@ -1,0 +1,9 @@
+# Cluster-level settings, only allowed on control planes.
+# Cilium replaces both (7.4). Removing KubeProxyConfig would bring kube-proxy back.
+apiVersion: v1alpha1
+kind: KubeFlannelCNIConfig
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
