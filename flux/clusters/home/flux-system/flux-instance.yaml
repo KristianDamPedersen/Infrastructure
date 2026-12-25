@@ -53,4 +53,13 @@ spec:
             path: /spec/template/spec/nodeSelector
             value:
               node-role.kubernetes.io/control-plane: ""
-
+      # Keep chart versions plain (1.20.6, not 1.20.6+<digest>), so tofu/platform can
+      # still find the chart it installed Cilium from, and a hand-over doesn't restart
+      # pods. Repeated --feature-gates flags merge, so gates the operator sets stay on.
+      - target:
+          kind: Deployment
+          name: helm-controller
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=DisableChartDigestTracking=true
