@@ -56,8 +56,12 @@ runs:
             load CLOUDFLARE_API_TOKEN cloudflare-api-token
             load UPCLOUD_TOKEN upcloud-token
             ;;
+          platform)
+            # Reads cluster's state (ADR-0006).
+            load TF_VAR_cluster_state_passphrase cluster-state-passphrase
+            ;;
         esac
-        if [ "$LAB" = true ]; then
+        if [ "$ROOT" = cluster ]; then
           # The incus provider reads its certificates from files, not variables
           d="tofu/$ROOT/.incus"
           mkdir -p "$d/servercerts"
