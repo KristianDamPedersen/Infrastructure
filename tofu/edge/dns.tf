@@ -30,3 +30,25 @@ resource "cloudflare_dns_record" "wildcard" {
   ttl     = 1
   proxied = false
 }
+
+# cert-manager's token for DNS-01: DNS edit on this zone only.
+data "cloudflare_account_api_token_permission_groups_list" "dns_write" {
+  account_id = local.account_id
+  name       = "DNS%20Write" # the API filter is URL encoded
+  scope      = "com.cloudflare.api.account.zone"
+}
+
+resource "cloudflare_account_token" "cert_manager" {
+  account_id = local.account_id
+  name       = "cert-manager-token"
+  policies = [{
+    effect = "allow"
+    permission_groups = [{
+      id = data.cloudflare_account_api_token_permission_groups_list.dns_write.result[0].id
+    }]
+    resources = jsonencode({
+      "com.cloudflare.api.account.zone.${cloudflare_zone.this.id}" = "*"
+    })
+
+  }]
+}

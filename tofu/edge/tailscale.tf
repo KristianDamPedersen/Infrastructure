@@ -23,7 +23,9 @@ resource "tailscale_device_tags" "node_1" {
 resource "tailscale_acl" "this" {
   acl = jsonencode({
     hosts = {
-      node-1 = "100.83.136.90"
+      node-1     = "100.83.136.90"
+      talos-cp-1 = "10.30.0.10"
+      talos-w-1  = "10.30.0.11"
     }
 
     grants = [
@@ -33,11 +35,17 @@ resource "tailscale_acl" "this" {
         dst = ["*"]
         ip  = ["*"]
       },
-      # GitHub Actions runners reach only the Incus API on node-1.
+      # GitHub Actions runners reach only the Incus API on node-1, and the Talos
+      # and Kubernetes APIs on the lab VMs, through node-1's subnet route.
       {
         src = [local.tag_ci]
         dst = ["node-1"]
         ip  = ["tcp:8443"]
+      },
+      {
+        src = [local.tag_ci]
+        dst = ["talos-cp-1", "talos-w-1"]
+        ip  = ["tcp:50000", "tcp:6443"]
       },
     ]
 
@@ -64,11 +72,11 @@ resource "tailscale_acl" "this" {
     }
 
     tests = [
-      # CI reaches the Incus API on node-1, and nothing else there.
+      # CI reaches the Incus API, Talos API and Kubernetes API on node-1, and nothing else there.
       {
         src    = local.tag_ci
-        accept = ["node-1:8443"]
-        deny   = ["node-1:22"]
+        accept = ["node-1:8443", "talos-cp-1:50000", "talos-cp-1:6443", "talos-w-1:50000"]
+        deny   = ["node-1:22", "talos-cp-1:22", "talos-w-1:22"]
       },
       # Admin keeps SSH and the Incus API on node-1.
       {

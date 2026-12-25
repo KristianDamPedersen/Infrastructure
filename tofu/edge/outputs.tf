@@ -11,3 +11,8 @@ output "bucket_secret_access_keys" {
   value     = { for k, v in upcloud_managed_object_storage_user_access_key.bucket : k => v.secret_access_key }
   sensitive = true
 }
+
+output "cert_manager_token" {
+  value     = cloudflare_account_token.cert_manager.value
+  sensitive = true
+}
