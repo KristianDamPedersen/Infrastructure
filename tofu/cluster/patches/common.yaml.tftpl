@@ -18,16 +18,11 @@ kind: HostnameConfig
 hostname: ${hostname}
 auto: off # the default config has auto: stable, which would override the name
 ---
-# Cilium replaces both later. Removing KubeProxyConfig would bring kube-proxy back
-apiVersion: v1alpha1
-kind: KubeFlannelCNIConfig
-$patch: delete
----
-apiVersion: v1alpha1
-kind: KubeProxyConfig
-enabled: false
----
+# Installs to the root disk as soon as the config is applied, from our schematic's installer.
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
   image: ${installer_image}
+provisioning:
+  diskSelector:
+    match: disk.dev_path == "/dev/sda" # the Incus root disk on every VM; sdb is Longhorn's, sr0 the ISO
