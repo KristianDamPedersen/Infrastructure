@@ -39,20 +39,9 @@ spec:
               provider: sops
               secretRef:
                 name: sops-age
-      - target:
-          kind: Deployment
-        patch: |
-          - op: add
-            path: /spec/template/spec/tolerations
-            value:
-              - key: node-role.kubernetes.io/control-plane
-                operator: Exists
-                effect: NoSchedule
-          # The controllers run on the control plane, keeping the worker for apps.
-          - op: add
-            path: /spec/template/spec/nodeSelector
-            value:
-              node-role.kubernetes.io/control-plane: ""
+      # No control-plane placement: four Flux controllers next to etcd and the API server
+      # on the 2 GiB talos-cp-1 starved the API server, and every controller crash-looped
+      # (Dec 25, 2026). Flux runs on the worker.
       # Keep chart versions plain (1.20.6, not 1.20.6+<digest>), so tofu/platform can
       # still find the chart it installed Cilium from, and a hand-over doesn't restart
       # pods. Repeated --feature-gates flags merge, so gates the operator sets stay on.
