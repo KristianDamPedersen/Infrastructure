@@ -19,6 +19,8 @@ spec:
     type: kubernetes
     size: small
     networkPolicy: true
+    multitenant: true
+    tenantDefaultServiceAccount: flux
   # The public repo over HTTPS: no credential in the cluster, like comin on the hosts.
   sync:
     kind: GitRepository
@@ -37,4 +39,18 @@ spec:
               provider: sops
               secretRef:
                 name: sops-age
+      - target:
+          kind: Deployment
+        patch: |
+          - op: add
+            path: /spec/template/spec/tolerations
+            value:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+                effect: NoSchedule
+          # The controllers run on the control plane, keeping the worker for apps.
+          - op: add
+            path: /spec/template/spec/nodeSelector
+            value:
+              node-role.kubernetes.io/control-plane: ""
 
